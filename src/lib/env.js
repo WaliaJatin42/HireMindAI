@@ -23,6 +23,8 @@ export const serverEnvSchema = z.object({
   STORAGE_SECRET_ACCESS_KEY: emptyToUndefined(z.string().min(1)),
 
   OPENAI_API_KEY: emptyToUndefined(z.string().min(1)),
+  GEMINI_API_KEY: emptyToUndefined(z.string().min(1)),
+  GEMINI_MODEL: emptyToUndefined(z.string().min(1)),
 
   RESEND_API_KEY: emptyToUndefined(z.string().min(1)),
   EMAIL_FROM: z.string().default("HireMind AI <no-reply@example.com>"),

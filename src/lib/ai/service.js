@@ -1,5 +1,5 @@
 import { AppError } from "../api-response.js";
-import { getOpenAI } from "../openai.js";
+import { getAiClient } from "../openai.js";
 import { logger } from "../logger.js";
 import { estimateOpenAICostUsd } from "./cost.js";
 import { AI_PROMPT_REGISTRY, renderPromptTemplate } from "./prompts.js";
@@ -77,7 +77,13 @@ export async function runStructuredAiPrompt({
   }
 
   const promptRecord = await resolvePromptVersion(prismaClient, promptKey);
-  const model = modelOverride || promptRecord.model;
+  // Allow tests to inject an openaiClient without requiring env keys.
+  const aiConfig = openaiClient
+    ? { client: openaiClient, provider: "openai", defaultModel: promptRecord.model }
+    : getAiClient();
+  const model =
+    modelOverride ||
+    (aiConfig.provider === "gemini" ? aiConfig.defaultModel : promptRecord.model);
 
   try {
     await enforceAiRateLimit({
@@ -107,7 +113,7 @@ export async function runStructuredAiPrompt({
   let totalTokens = 0;
 
   try {
-    const client = openaiClient ?? getOpenAI();
+    const client = aiConfig.client;
     const userMessage = renderPromptTemplate(promptRecord.userTemplate, variables);
 
     const completion = await client.chat.completions.create({
@@ -231,6 +237,30 @@ export async function runStructuredAiPrompt({
         errorMessage: message.slice(0, 500),
       },
     });
+
+    if (err?.status === 429 || /no credits remaining|insufficient_quota|quota/i.test(message)) {
+      throw new AppError(
+        "AI_QUOTA_EXCEEDED",
+        aiConfig.provider === "gemini"
+          ? "Google Gemini rate limit or quota exceeded (429). Wait a minute and try again."
+          : "Your OpenAI account has no credits remaining (429). Add billing credits or set GEMINI_API_KEY in .env to use Google Gemini free tier.",
+        402,
+      );
+    }
+
+    if (
+      err?.status === 401 ||
+      err?.status === 403 ||
+      /incorrect api key|invalid api key|api_key_invalid/i.test(message)
+    ) {
+      throw new AppError(
+        "AI_AUTH_ERROR",
+        aiConfig.provider === "gemini"
+          ? "GEMINI_API_KEY was rejected by Google Gemini. Double-check the key in .env."
+          : "OPENAI_API_KEY was rejected by OpenAI (401). Check or replace the key in .env.",
+        502,
+      );
+    }
 
     throw new AppError(
       "AI_SERVICE_ERROR",

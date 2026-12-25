@@ -250,7 +250,6 @@ export function JobForm({ initialJob = null }) {
       );
       setChangeNote("");
       router.refresh();
-      window.location.reload();
     } finally {
       setSaving(false);
     }

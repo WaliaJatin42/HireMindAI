@@ -258,16 +258,19 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-[20px]">
       {/* Hero Overview Banner matching screenshot */}
-      <section className="hm-hero-banner relative flex min-h-[140px] flex-wrap items-center justify-between gap-4 overflow-hidden rounded-[19px] px-[22px] py-[19px]">
-        <Image
-          src="/figma/orbit-glass-motif.svg"
-          alt=""
-          width={480}
-          height={180}
-          unoptimized
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-[21px] right-0 hidden h-[180px] w-[480px] select-none sm:block"
-        />
+      <section className="hm-hero-banner relative z-10 flex min-h-[140px] flex-wrap items-center justify-between gap-4 rounded-[19px] px-[22px] py-[19px]">
+        {/* Clip decorative orbit rings inside their own wrapper so dropdowns are never clipped */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[19px]">
+          <Image
+            src="/figma/orbit-glass-motif.svg"
+            alt=""
+            width={480}
+            height={180}
+            unoptimized
+            aria-hidden="true"
+            className="absolute -top-[21px] right-0 hidden h-[180px] w-[480px] select-none sm:block"
+          />
+        </div>
 
         <div className="relative z-10 flex flex-col gap-[5px]">
           <p className="text-[10px] font-bold tracking-[0.06em] text-[#4d48d2] uppercase">
@@ -292,7 +295,7 @@ export default function DashboardPage() {
               {activeRangeLabel}
             </button>
             {rangeMenuOpen ? (
-              <div className="absolute right-0 top-11 z-20 w-40 rounded-[10px] border border-[#dde4f0] bg-white p-1 shadow-lg">
+              <div className="absolute right-0 top-11 z-30 w-40 rounded-[10px] border border-[#dde4f0] bg-white p-1 shadow-lg">
                 {RANGE_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}

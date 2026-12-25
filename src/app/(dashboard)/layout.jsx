@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PageLoader } from "@/components/ui/rise-loader";
-import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ConfirmProvider, useConfirm } from "@/components/ui/confirm-dialog";
 import { authClient } from "@/lib/auth-client";
 
 const workspaceNav = [
@@ -61,7 +61,7 @@ const quickJumpItems = [
 /**
  * Exact workspace shell matching Figma 05 · Hiring dashboard (node 37:7) and uploaded screenshot.
  */
-export default function DashboardLayout({ children }) {
+function DashboardShell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
   const confirm = useConfirm();
@@ -270,8 +270,8 @@ export default function DashboardLayout({ children }) {
 
       {/* Workspace column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar — 68px frosted glass matching screenshot */}
-        <header className="hm-topbar sticky top-0 z-20 flex h-[68px] shrink-0 items-center gap-3 border-b px-4 md:px-[26px]">
+        {/* Top bar — 68px frosted glass matching screenshot (z-50 so dropdowns always float above page banners) */}
+        <header className="hm-topbar sticky top-0 z-50 flex h-[68px] shrink-0 items-center gap-3 border-b px-4 md:px-[26px]">
           <div className="relative">
             <button
               type="button"
@@ -293,7 +293,7 @@ export default function DashboardLayout({ children }) {
             </button>
 
             {orgMenuOpen ? (
-              <div className="absolute left-0 top-11 z-30 w-60 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+              <div className="absolute left-0 top-11 z-50 w-60 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
                 {orgs.map((org) => (
                   <button
                     key={org.id}
@@ -346,7 +346,7 @@ export default function DashboardLayout({ children }) {
             </form>
 
             {searchOpen ? (
-              <div className="absolute right-0 top-11 z-30 w-64 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+              <div className="absolute right-0 top-11 z-50 w-64 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
                 <p className="px-2.5 py-1 text-[10px] font-bold tracking-wider text-[#526079] uppercase">
                   Quick jump
                 </p>
@@ -404,7 +404,7 @@ export default function DashboardLayout({ children }) {
             </button>
 
             {profileMenuOpen ? (
-              <div className="absolute right-0 top-11 z-30 w-52 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+              <div className="absolute right-0 top-11 z-50 w-52 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
                 <div className="border-b border-[#eef2fa] px-2.5 py-2">
                   <p className="truncate text-[12px] font-semibold text-[#18223a]">
                     {currentUser.name}
@@ -472,5 +472,13 @@ export default function DashboardLayout({ children }) {
         </main>
       </div>
     </div>
+  );
+}
+
+export default function DashboardLayout({ children }) {
+  return (
+    <ConfirmProvider>
+      <DashboardShell>{children}</DashboardShell>
+    </ConfirmProvider>
   );
 }

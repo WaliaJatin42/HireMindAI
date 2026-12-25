@@ -100,12 +100,14 @@ export function apiError(error, requestId = crypto.randomUUID()) {
     );
   }
 
-  console.error("[API_ERROR]", {
-    requestId,
-    name: error?.name,
-    code: error?.code,
-    message: error?.message,
-  });
+  if (error?.code !== "ECONNRESET" && error?.message !== "aborted") {
+    console.error("[API_ERROR]", {
+      requestId,
+      name: error?.name,
+      code: error?.code,
+      message: error?.message,
+    });
+  }
 
   return NextResponse.json(
     {

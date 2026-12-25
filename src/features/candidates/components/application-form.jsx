@@ -13,11 +13,12 @@ export function ApplicationForm({ orgSlug, jobSlug, jobTitle, consentText }) {
 
   async function onSubmit(event) {
     event.preventDefault();
+    const form = event.currentTarget;
     setErrorMessage("");
     setSubmittedMessage("");
     setSubmitting(true);
     try {
-      const formData = new FormData(event.currentTarget);
+      const formData = new FormData(form);
       const response = await fetch(
         `/api/public/careers/${encodeURIComponent(orgSlug)}/${encodeURIComponent(jobSlug)}/apply`,
         {
@@ -31,7 +32,7 @@ export function ApplicationForm({ orgSlug, jobSlug, jobTitle, consentText }) {
         return;
       }
       setSubmittedMessage(json.data.message);
-      event.currentTarget.reset();
+      form?.reset();
     } finally {
       setSubmitting(false);
     }
