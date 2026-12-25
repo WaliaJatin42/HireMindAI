@@ -1,6 +1,7 @@
 import { apiError, apiSuccess, AppError, getRequestId } from "@/lib/api-response";
 import { getRequestMetadata } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth-context";
+import { assertActiveJobLimit } from "@/lib/billing";
 import { db } from "@/lib/db";
 import {
   assertAiReviewBeforePublish,
@@ -47,6 +48,10 @@ export async function PATCH(request, context) {
       aiReviewedAt: existing.aiReviewedAt,
       confirmAiReview: body.confirmAiReview,
     });
+
+    if (nextStatus === JOB_STATUSES.PUBLISHED && existing.status !== JOB_STATUSES.PUBLISHED) {
+      await assertActiveJobLimit(db, actor.organizationId, { additional: 1 });
+    }
 
     let departmentId = existing.departmentId;
     if (body.departmentId !== undefined) {

@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-response";
 import { getRequestMetadata } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth-context";
+import { assertActiveJobLimit } from "@/lib/billing";
 import { db } from "@/lib/db";
 import {
   assertAiReviewBeforePublish,
@@ -61,6 +62,11 @@ export async function POST(request) {
       aiReviewedAt: null,
       confirmAiReview: body.confirmAiReview,
     });
+
+    // Enforce the Module J active-job plan cap without deleting any existing data.
+    if (body.status === JOB_STATUSES.PUBLISHED) {
+      await assertActiveJobLimit(db, actor.organizationId, { additional: 1 });
+    }
 
     // Verify department belongs to the caller's verified organization (404 otherwise).
     let departmentId = null;

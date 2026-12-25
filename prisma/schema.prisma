@@ -95,6 +95,53 @@ enum ConsentType {
   MARKETING
 }
 
+enum AiTaskStatus {
+  UPLOADED
+  QUEUED
+  PROCESSING
+  EXTRACTED
+  ANALYSED
+  COMPLETED
+  FAILED
+}
+
+enum MatchEvidenceStatus {
+  FOUND
+  NOT_FOUND
+  UNCLEAR
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  RESCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum InterviewQuestionCategory {
+  TECHNICAL
+  BEHAVIOURAL
+  FOLLOW_UP
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  TRIALING
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
 // -----------------------------------------------------------------------------
 // Better Auth v1.x core models (prismaAdapter in src/lib/auth.js)
 // -----------------------------------------------------------------------------
@@ -127,6 +174,10 @@ model User {
   assignedApplications ApplicationAssignment[]   @relation("ApplicationAssignee")
   createdAssignments   ApplicationAssignment[]   @relation("ApplicationAssigner")
   savedCandidates      SavedCandidate[]          @relation("CandidateSaver")
+  aiFeedbacks          AiFeedback[]              @relation("AiFeedbackAuthor")
+  interviewerProfiles  Interviewer[]
+  interviewFeedbacks   InterviewFeedback[]       @relation("InterviewFeedbackAuthor")
+  aiConversations      AiConversation[]
 
   @@map("user")
 }
@@ -221,6 +272,18 @@ model Organization {
   sources        CandidateSource[]
   applications   Application[]
   consentRecords ConsentRecord[]
+  aiTasks         AiTask[]
+  aiFeedbacks     AiFeedback[]
+  interviews      Interview[]
+  interviewers    Interviewer[]
+  integrations    Integration[]
+  notifications   Notification[]
+  webhooks        WebhookEvent[]
+  aiConversations AiConversation[]
+  subscription    Subscription?
+  invoices        Invoice[]
+  payments        Payment[]
+  usageRecords    UsageRecord[]
 
   @@map("organizations")
 }
@@ -350,6 +413,11 @@ model Job {
   locations    JobLocation[]
   versions     JobVersion[]
   applications Application[]
+  aiTasks      AiTask[]
+  matchResults CandidateMatchAnalysis[]
+  interviews   Interview[]
+  questions    InterviewQuestion[]
+  scorecards   InterviewScorecard[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, status])
@@ -493,6 +561,9 @@ model Candidate {
   applications Application[]
   savedBy      SavedCandidate[]
   consents     ConsentRecord[]
+  extractions  ResumeExtraction[]
+  matchResults CandidateMatchAnalysis[]
+  interviews   Interview[]
 
   @@index([organizationId, email])
   @@index([organizationId, phoneNormalized])
@@ -589,6 +660,9 @@ model Resume {
   uploadedBy       User?      @relation("ResumeUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   createdAt        DateTime   @default(now())
 
+  aiTasks     AiTask[]
+  extractions ResumeExtraction[]
+
   @@index([organizationId, candidateId])
   @@index([checksumSha256])
   @@map("resumes")
@@ -664,6 +738,7 @@ model Application {
   stageHistory ApplicationStageHistory[]
   notes        ApplicationNote[]
   assignments  ApplicationAssignment[]
+  interviews   Interview[]
 
   @@unique([candidateId, jobId])
   @@index([organizationId, jobId, stage])
@@ -753,6 +828,383 @@ model ConsentRecord {
 
   @@index([organizationId, candidateId])
   @@map("consent_records")
+}
+
+// -----------------------------------------------------------------------------
+// Module E: AI Resume Screening (Tasks, Extractions, Match Analyses, Feedback)
+// Note: pgvector embeddings column can be added once pgvector is enabled on Postgres.
+// -----------------------------------------------------------------------------
+model AiTask {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           String // "resume_extract" | "match_analysis"
+  status         AiTaskStatus @default(UPLOADED)
+  resumeId       String?
+  resume         Resume?      @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  jobId          String?
+  job            Job?         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  attempts       Int          @default(0)
+  maxAttempts    Int          @default(3)
+  errorMessage   String?
+  queuedAt       DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, status])
+  @@index([resumeId])
+  @@map("ai_tasks")
+}
+
+model ResumeExtraction {
+  id              String    @id @default(cuid())
+  organizationId  String
+  candidateId     String
+  candidate       Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  resumeId        String
+  resume          Resume    @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  status          AiTaskStatus @default(EXTRACTED)
+  rawText         String
+  usedOcr         Boolean   @default(false)
+  structuredData  Json      @default("{}")
+  warnings        String[]  @default([])
+  promptVersionId String?
+  reviewedById    String?
+  reviewedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([organizationId, candidateId])
+  @@index([resumeId])
+  @@map("resume_extractions")
+}
+
+model CandidateMatchAnalysis {
+  id               String    @id @default(cuid())
+  organizationId   String
+  candidateId      String
+  candidate        Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId            String
+  job              Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  status           AiTaskStatus @default(ANALYSED)
+  // Advisory-only evidence breakdown (found | not_found | unclear + verbatim quote)
+  requirementItems Json      @default("[]")
+  verifyQuestions  String[]  @default([])
+  summary          String?
+  advisoryNotice   String    @default("Advisory only — no automatic hiring or rejection decision.")
+  promptVersionId  String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  feedbacks AiFeedback[]
+
+  @@index([organizationId, jobId, candidateId])
+  @@map("candidate_match_analyses")
+}
+
+model AiFeedback {
+  id             String                  @id @default(cuid())
+  organizationId String
+  organization   Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  analysisId     String?
+  analysis       CandidateMatchAnalysis? @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  authorId       String?
+  author         User?                   @relation("AiFeedbackAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  rating         Int? // 1..5 optional accuracy rating
+  correction     Json?
+  comment        String?
+  createdAt      DateTime                @default(now())
+
+  @@index([organizationId, analysisId])
+  @@map("ai_feedback")
+}
+
+// -----------------------------------------------------------------------------
+// Module F & H: AI Interview Assistant & Interview Scheduling
+// -----------------------------------------------------------------------------
+model Interviewer {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  timezone       String       @default("UTC")
+  availability   Json         @default("{}")
+  calendarEmail  String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  interviews Interview[]
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@map("interviewers")
+}
+
+model Interview {
+  id              String          @id @default(cuid())
+  organizationId  String
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicationId   String
+  application     Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  jobId           String
+  job             Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  candidateId     String
+  candidate       Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  interviewerId   String?
+  interviewer     Interviewer?    @relation(fields: [interviewerId], references: [id], onDelete: SetNull)
+  title           String
+  scheduledStart  DateTime
+  scheduledEnd    DateTime
+  timezone        String          @default("UTC")
+  status          InterviewStatus @default(SCHEDULED)
+  meetingProvider String          @default("google_meet")
+  meetingUrl      String?
+  calendarEventId String?         @unique
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  feedbacks InterviewFeedback[]
+
+  @@index([organizationId, scheduledStart])
+  @@index([organizationId, status])
+  @@map("interviews")
+}
+
+model InterviewQuestion {
+  id             String                    @id @default(cuid())
+  organizationId String
+  jobId          String
+  job            Job                       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  topic          String
+  category       InterviewQuestionCategory
+  question       String
+  expectedSignal String?
+  isAiGenerated  Boolean                   @default(true)
+  createdAt      DateTime                  @default(now())
+
+  @@index([organizationId, jobId])
+  @@map("interview_questions")
+}
+
+model InterviewScorecard {
+  id             String   @id @default(cuid())
+  organizationId String
+  jobId          String
+  job            Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  title          String
+  criteria       Json     @default("[]")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  feedbacks InterviewFeedback[]
+
+  @@index([organizationId, jobId])
+  @@map("interview_scorecards")
+}
+
+model InterviewFeedback {
+  id             String              @id @default(cuid())
+  organizationId String
+  interviewId    String
+  interview      Interview           @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  scorecardId    String?
+  scorecard      InterviewScorecard? @relation(fields: [scorecardId], references: [id], onDelete: SetNull)
+  authorId       String?
+  author         User?               @relation("InterviewFeedbackAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  notes          String
+  aiSummary      String?
+  recommendation String?
+  submittedAt    DateTime            @default(now())
+
+  ratings InterviewRating[]
+
+  @@index([organizationId, interviewId])
+  @@map("interview_feedback")
+}
+
+model InterviewRating {
+  id           String            @id @default(cuid())
+  feedbackId   String
+  feedback     InterviewFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  criterionKey String
+  label        String
+  score        Int
+  maxScore     Int               @default(5)
+  comment      String?
+
+  @@index([feedbackId])
+  @@map("interview_ratings")
+}
+
+model Integration {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provider       String
+  status         String       @default("disconnected")
+  metadata       Json         @default("{}")
+  connectedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, provider])
+  @@map("integrations")
+}
+
+model Notification {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dedupeKey      String             @unique
+  channel        String             @default("email")
+  recipientEmail String
+  subject        String
+  status         NotificationStatus @default(PENDING)
+  sentAt         DateTime?
+  errorMessage   String?
+  createdAt      DateTime           @default(now())
+
+  @@index([organizationId, createdAt])
+  @@map("notifications")
+}
+
+model WebhookEvent {
+  id             String        @id @default(cuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  provider       String
+  eventId        String        @unique
+  eventType      String
+  payload        Json          @default("{}")
+  processedAt    DateTime      @default(now())
+
+  @@index([provider, eventType])
+  @@map("webhooks")
+}
+
+// -----------------------------------------------------------------------------
+// Module G: AI Recruitment Assistant Conversations
+// -----------------------------------------------------------------------------
+model AiConversation {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String       @default("New conversation")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  messages AiMessage[]
+
+  @@index([organizationId, userId, updatedAt])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String         @id @default(cuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String
+  content        String
+  toolCalls      Json?
+  createdAt      DateTime       @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+// -----------------------------------------------------------------------------
+// Module J: Subscriptions, Plans, Invoices, Payments & Usage Records
+// -----------------------------------------------------------------------------
+model Plan {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  monthlyPriceCents  Int      @default(0)
+  yearlyPriceCents   Int      @default(0)
+  maxActiveJobs      Int?
+  maxCandidates      Int?
+  maxAiCallsPerMonth Int?
+  features           Json     @default("[]")
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  organizationId       String             @unique
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  planId               String
+  plan                 Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  status               SubscriptionStatus @default(ACTIVE)
+  interval             BillingInterval    @default(MONTHLY)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?            @unique
+  currentPeriodStart   DateTime           @default(now())
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean            @default(false)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  invoices Invoice[]
+  payments Payment[]
+
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  organizationId  String
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptionId  String?
+  subscription    Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  stripeInvoiceId String?       @unique
+  amountCents     Int
+  currency        String        @default("USD")
+  status          String        @default("paid")
+  hostedUrl       String?
+  issuedAt        DateTime      @default(now())
+
+  @@index([organizationId, issuedAt])
+  @@map("invoices")
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  organizationId  String
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptionId  String?
+  subscription    Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  stripePaymentId String?       @unique
+  amountCents     Int
+  currency        String        @default("USD")
+  status          String        @default("succeeded")
+  createdAt       DateTime      @default(now())
+
+  @@index([organizationId, createdAt])
+  @@map("payments")
+}
+
+model UsageRecord {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metric         String
+  quantity       Int          @default(1)
+  periodKey      String
+  recordedAt     DateTime     @default(now())
+
+  @@index([organizationId, metric, periodKey])
+  @@map("usage_records")
 }
 
 // -----------------------------------------------------------------------------

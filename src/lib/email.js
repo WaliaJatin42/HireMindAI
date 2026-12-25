@@ -115,3 +115,49 @@ export async function sendApplicationConfirmationEmail({
     devMeta: { emailType: "application_confirmation", orgName, jobTitle, trackingUrl },
   });
 }
+
+export async function sendInterviewEmail({
+  to,
+  recipientName,
+  eventType = "scheduled",
+  jobTitle,
+  orgName,
+  scheduledLabel,
+  timezone,
+  meetingUrl,
+}) {
+  const labels = {
+    scheduled: "Interview scheduled",
+    rescheduled: "Interview rescheduled",
+    cancelled: "Interview cancelled",
+    feedback_request: "Interview feedback requested",
+  };
+  const prefix = labels[eventType] || "Interview update";
+  const safeName = escapeHtml(recipientName || "there");
+  const safeJob = escapeHtml(jobTitle);
+  const safeOrg = escapeHtml(orgName);
+  const safeWhen = escapeHtml(`${scheduledLabel} (${timezone})`);
+  const safeMeeting = meetingUrl ? escapeHtml(meetingUrl) : "";
+
+  const textLines = [
+    `Hi ${recipientName || "there"},`,
+    "",
+    `${prefix}: ${jobTitle} at ${orgName}.`,
+    `When: ${scheduledLabel} (${timezone})`,
+  ];
+  if (meetingUrl && eventType !== "cancelled") {
+    textLines.push(`Meeting link: ${meetingUrl}`);
+  }
+
+  return sendEmail({
+    to,
+    subject: `${prefix}: ${jobTitle} · ${orgName}`,
+    text: textLines.join("\n"),
+    html: `<p>Hi ${safeName},</p><p><strong>${escapeHtml(prefix)}</strong> for <strong>${safeJob}</strong> at <strong>${safeOrg}</strong>.</p><p>When: ${safeWhen}</p>${
+      safeMeeting && eventType !== "cancelled"
+        ? `<p>Meeting link: <a href="${safeMeeting}">${safeMeeting}</a></p>`
+        : ""
+    }`,
+    devMeta: { emailType: `interview_${eventType}`, jobTitle, orgName, scheduledLabel, timezone },
+  });
+}
