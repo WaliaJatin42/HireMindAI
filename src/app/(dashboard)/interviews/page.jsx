@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageLoader } from "@/components/ui/rise-loader";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const TIMEZONES = ["UTC", "Asia/Kolkata", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin"];
 
@@ -19,6 +20,7 @@ const STATUS_BADGE = {
 };
 
 export default function InterviewsPage() {
+  const confirm = useConfirm();
   const [interviews, setInterviews] = useState([]);
   const [applications, setApplications] = useState([]);
   const [members, setMembers] = useState([]);
@@ -163,6 +165,15 @@ export default function InterviewsPage() {
   }
 
   async function onCancelInterview(id) {
+    const ok = await confirm({
+      title: "Cancel this interview?",
+      description:
+        "The interview will be marked cancelled and the scheduled slot will be freed up.",
+      confirmLabel: "Cancel interview",
+      cancelLabel: "Keep scheduled",
+      variant: "destructive",
+    });
+    if (!ok) return;
     setErrorMessage("");
     setMessage("");
     const res = await fetch(`/api/interviews/${id}`, { method: "DELETE" });

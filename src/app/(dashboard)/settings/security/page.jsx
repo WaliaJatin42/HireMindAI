@@ -13,10 +13,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mfaEnableSchema, totpCodeSchema } from "@/features/auth/schemas/auth-schemas";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { authClient } from "@/lib/auth-client";
 
 export default function SecuritySettingsPage() {
   const router = useRouter();
+  const confirm = useConfirm();
   const [sessions, setSessions] = useState([]);
   const [mfaSetup, setMfaSetup] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -158,6 +160,15 @@ export default function SecuritySettingsPage() {
   }
 
   async function onRevokeSession(sessionId) {
+    const ok = await confirm({
+      title: "Revoke this session?",
+      description:
+        "That browser or device will be signed out of your HireMind AI account immediately.",
+      confirmLabel: "Revoke session",
+      cancelLabel: "Cancel",
+      variant: "destructive",
+    });
+    if (!ok) return;
     setErrorMessage("");
     const response = await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
     if (!response.ok) {

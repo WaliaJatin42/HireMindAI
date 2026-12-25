@@ -69,7 +69,8 @@ export default function CandidatesPage() {
 
   async function onBulkUpload(event) {
     event.preventDefault();
-    const fileInput = event.currentTarget.elements.namedItem("files");
+    const form = event.currentTarget;
+    const fileInput = form.elements.namedItem("files");
     if (!fileInput?.files?.length) return;
     setUploading(true);
     setErrorMessage("");
@@ -89,7 +90,7 @@ export default function CandidatesPage() {
         return;
       }
       setUploadSummary(json.data);
-      event.currentTarget.reset();
+      form?.reset();
       await fetchCandidates({ q, skill, minExp });
     } finally {
       setUploading(false);

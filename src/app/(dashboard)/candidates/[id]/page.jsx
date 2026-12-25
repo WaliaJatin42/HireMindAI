@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageLoader } from "@/components/ui/rise-loader";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const STAGES = [
   "APPLIED",
@@ -23,6 +24,7 @@ const STAGES = [
 export default function CandidateDetailPage() {
   const { id } = useParams();
   const router = useRouter();
+  const confirm = useConfirm();
   const [candidate, setCandidate] = useState(null);
   const [duplicates, setDuplicates] = useState([]);
   const [activity, setActivity] = useState([]);
@@ -115,9 +117,15 @@ export default function CandidateDetailPage() {
   }
 
   async function onMergeDuplicate(duplicateId) {
-    if (!confirm("Merge this duplicate record into the current candidate? This cannot be undone.")) {
-      return;
-    }
+    const ok = await confirm({
+      title: "Merge duplicate candidate?",
+      description:
+        "This merges the duplicate record into the current candidate profile and removes the duplicate. This action cannot be undone.",
+      confirmLabel: "Merge records",
+      cancelLabel: "Cancel",
+      variant: "default",
+    });
+    if (!ok) return;
     const response = await fetch(`/api/candidates/${id}/merge`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -132,13 +140,15 @@ export default function CandidateDetailPage() {
   }
 
   async function onPrivacyDelete() {
-    if (
-      !confirm(
-        "Permanently delete this candidate, all resumes/documents, extracted text, applications, notes, and consent records?",
-      )
-    ) {
-      return;
-    }
+    const ok = await confirm({
+      title: "Permanently delete candidate?",
+      description:
+        "This permanently removes this candidate, all uploaded resumes/documents, extracted text, applications, notes, and consent records. This cannot be undone.",
+      confirmLabel: "Delete permanently",
+      cancelLabel: "Keep record",
+      variant: "destructive",
+    });
+    if (!ok) return;
     const response = await fetch(`/api/candidates/${id}`, { method: "DELETE" });
     const json = await response.json();
     if (!response.ok) {

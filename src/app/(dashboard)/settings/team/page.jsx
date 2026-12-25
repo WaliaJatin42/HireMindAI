@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageLoader } from "@/components/ui/rise-loader";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLE_OPTIONS = [
   { value: "OWNER", label: "Owner" },
@@ -93,6 +94,7 @@ const PAGE_SIZE = 6;
  * Team + Roles and permissions screen matching Figma frames 14 & 15 and uploaded screenshots.
  */
 export default function TeamSettingsPage() {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState("members"); // "members" | "invitations" | "roles"
   const [orgName, setOrgName] = useState("Workspace");
   const [members, setMembers] = useState([]);
@@ -224,6 +226,15 @@ export default function TeamSettingsPage() {
 
   async function onRemoveMember(memberId) {
     setOpenMenuId("");
+    const ok = await confirm({
+      title: "Remove team member?",
+      description:
+        "They will immediately lose access to this workspace and all company data.",
+      confirmLabel: "Remove member",
+      cancelLabel: "Cancel",
+      variant: "destructive",
+    });
+    if (!ok) return;
     setErrorMessage("");
     const response = await fetch(`/api/organizations/current/members/${memberId}`, {
       method: "DELETE",
@@ -239,6 +250,15 @@ export default function TeamSettingsPage() {
 
   async function onRevokeInvite(invitationId) {
     setOpenMenuId("");
+    const ok = await confirm({
+      title: "Revoke invitation?",
+      description:
+        "This single-use invitation link will immediately stop working.",
+      confirmLabel: "Revoke invite",
+      cancelLabel: "Keep invite",
+      variant: "destructive",
+    });
+    if (!ok) return;
     setErrorMessage("");
     const response = await fetch(`/api/organizations/current/invitations/${invitationId}`, {
       method: "DELETE",

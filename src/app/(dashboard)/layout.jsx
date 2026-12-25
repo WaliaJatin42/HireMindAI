@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PageLoader } from "@/components/ui/rise-loader";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { authClient } from "@/lib/auth-client";
 
 const workspaceNav = [
@@ -63,6 +64,7 @@ const quickJumpItems = [
 export default function DashboardLayout({ children }) {
   const pathname = usePathname();
   const router = useRouter();
+  const confirm = useConfirm();
   const searchInputRef = useRef(null);
   const searchBoxRef = useRef(null);
 
@@ -163,6 +165,14 @@ export default function DashboardLayout({ children }) {
 
   async function onSignOut() {
     setProfileMenuOpen(false);
+    const ok = await confirm({
+      title: "Sign out of HireMind AI?",
+      description: "You will need to log in again to access your workspace.",
+      confirmLabel: "Sign out",
+      cancelLabel: "Stay signed in",
+      variant: "default",
+    });
+    if (!ok) return;
     await authClient.signOut();
     router.push("/sign-in");
     router.refresh();
