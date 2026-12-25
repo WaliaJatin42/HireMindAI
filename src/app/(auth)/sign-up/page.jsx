@@ -85,7 +85,7 @@ export default function SignUpPage() {
     setErrorMessage("");
     const result = await authClient.signIn.social({
       provider: "google",
-      callbackURL: "/onboarding",
+      callbackURL: "/dashboard",
     });
     if (result?.error) {
       setErrorMessage(result.error.message || "Google sign-in is not available.");

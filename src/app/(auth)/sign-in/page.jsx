@@ -35,7 +35,7 @@ function GoogleIcon() {
 function SignInContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "/onboarding";
+  const nextPath = searchParams.get("next") || "/dashboard";
 
   const [mfaStep, setMfaStep] = useState(searchParams.get("mfa") === "1");
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);

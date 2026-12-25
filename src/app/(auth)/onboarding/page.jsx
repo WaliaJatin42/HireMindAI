@@ -2,8 +2,9 @@
 
 import { ArrowLeft, Briefcase, Plus, UserPlus, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const COMPANY_SIZES = [
   "1–10 employees",
@@ -49,9 +50,43 @@ function StepProgressBar({ activeStep = 3 }) {
  * - Step 3: Create your organisation (`POST /api/organizations`)
  * - Step 4: Invite your team (`POST /api/organizations/current/invitations`)
  */
-export default function OnboardingPage() {
+function OnboardingContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const forceNewOrg = searchParams.get("new") === "1";
+
+  const [checkingOrg, setCheckingOrg] = useState(!forceNewOrg);
   const [step, setStep] = useState(3);
+
+  // If the signed-in user already belongs to an organization, skip onboarding and go straight to /dashboard.
+  useEffect(() => {
+    if (forceNewOrg) return;
+    let active = true;
+    async function checkExistingOrg() {
+      try {
+        const res = await fetch("/api/organizations");
+        if (!active) return;
+        if (res.status === 401) {
+          router.replace("/sign-in");
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json();
+          const orgs = json.data?.organizations ?? [];
+          if (orgs.length > 0) {
+            router.replace("/dashboard");
+            return;
+          }
+        }
+      } finally {
+        if (active) setCheckingOrg(false);
+      }
+    }
+    checkExistingOrg();
+    return () => {
+      active = false;
+    };
+  }, [forceNewOrg, router]);
 
   // Step 3 state
   const [name, setName] = useState("");
@@ -172,6 +207,14 @@ export default function OnboardingPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (checkingOrg) {
+    return (
+      <div className="rounded-[20px] border border-white bg-white/95 p-[32px] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
+        <PageLoader compact label="Checking your workspace…" />
+      </div>
+    );
   }
 
   // Image 3: Step 4 of 4 — Invite your team
@@ -400,5 +443,13 @@ export default function OnboardingPage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense fallback={<PageLoader compact label="Loading…" />}>
+      <OnboardingContent />
+    </Suspense>
   );
 }

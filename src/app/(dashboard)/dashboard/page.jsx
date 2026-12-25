@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   BarChart3,
   Briefcase,
@@ -57,6 +58,7 @@ function ActivityIcon({ type }) {
  * All KPIs, funnel counts, insights, activity feed, range filter, and feedback controls hit real APIs.
  */
 export default function DashboardPage() {
+  const router = useRouter();
   const [stats, setStats] = useState(null);
   const [rangeDays, setRangeDays] = useState("30");
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
@@ -107,6 +109,10 @@ export default function DashboardPage() {
       const json = await response.json();
       if (!active) return;
       if (!response.ok) {
+        if (json.error?.code === "ORGANIZATION_REQUIRED") {
+          router.replace("/onboarding");
+          return;
+        }
         setErrorMessage(json.error?.message || "Could not load dashboard metrics.");
         setLoading(false);
         return;
@@ -119,7 +125,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [rangeDays]);
+  }, [rangeDays, router]);
 
   async function onSaveEdit(event) {
     event.preventDefault();

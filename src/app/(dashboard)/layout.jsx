@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { PageLoader } from "@/components/ui/rise-loader";
 import { authClient } from "@/lib/auth-client";
 
 const workspaceNav = [
@@ -75,6 +76,17 @@ export default function DashboardLayout({ children }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  // Keep sidebar/top bar completely static while showing a centered 2-second RiseLoader on route switches.
+  const [settledPath, setSettledPath] = useState("__init__");
+  const isRouteTransitioning = settledPath !== pathname;
+
+  useEffect(() => {
+    if (settledPath === pathname) return;
+    const timer = setTimeout(() => {
+      setSettledPath(pathname);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [pathname, settledPath]);
 
   // Load organizations & user profile ONCE for the persistent sidebar/top bar shell.
   // Never re-fetch on pathname changes so switching tabs only updates the main page area.
@@ -288,7 +300,7 @@ export default function DashboardLayout({ children }) {
                   </button>
                 ))}
                 <Link
-                  href="/onboarding"
+                  href="/onboarding?new=1"
                   onClick={() => setOrgMenuOpen(false)}
                   className="mt-1 flex w-full items-center gap-1.5 rounded-[8px] border-t border-[#eef2fa] px-2.5 py-2 text-[12px] font-medium text-[#4d48d2] hover:bg-[#f2f5fc]"
                 >
@@ -442,7 +454,12 @@ export default function DashboardLayout({ children }) {
           </div>
         ) : null}
 
-        <main className="flex w-full flex-1 flex-col p-5 md:p-[28px]">{children}</main>
+        <main className="flex w-full flex-1 flex-col p-5 md:p-[28px]">
+          {isRouteTransitioning ? <PageLoader label="Loading…" /> : null}
+          <div className={isRouteTransitioning ? "hidden" : "flex flex-1 flex-col"}>
+            {children}
+          </div>
+        </main>
       </div>
     </div>
   );
