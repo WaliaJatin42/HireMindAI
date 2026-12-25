@@ -6,6 +6,7 @@ import {
   apiOffsetList,
   AppError,
   cursorPaginationSchema,
+  getRequestId,
 } from "@/lib/api-response";
 
 describe("api-response helpers", () => {
@@ -79,5 +80,19 @@ describe("api-response helpers", () => {
       cursor: "abc",
       limit: 50,
     });
+  });
+
+  it("preserves nonempty x-request-id headers and generates a UUID when absent or blank", () => {
+    expect(getRequestId(new Headers({ "x-request-id": "req-custom" }))).toBe("req-custom");
+    expect(getRequestId(new Headers({ "x-request-id": "  req-trimmed  " }))).toBe("req-trimmed");
+    expect(getRequestId(new Headers({ "x-request-id": "" }))).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(getRequestId(new Headers({ "x-request-id": "   " }))).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(getRequestId()).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
   });
 });

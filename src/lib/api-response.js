@@ -22,7 +22,8 @@ export class AppError extends Error {
 }
 
 export function getRequestId(headers) {
-  return headers?.get("x-request-id") ?? crypto.randomUUID();
+  const headerValue = headers?.get("x-request-id")?.trim();
+  return headerValue || crypto.randomUUID();
 }
 
 export function apiSuccess(data, status = 200, requestId) {

@@ -37,16 +37,27 @@ tests/
 ## Local Setup
 
 1. Copy `.env.example` to `.env` and fill in values (leave optional third-party keys blank until ready).
-2. Start PostgreSQL (`pgvector`) and Redis:
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Start PostgreSQL (`pgvector`) and Redis:
    ```bash
    npm run docker:up
    ```
-3. Generate Prisma client and run migrations:
+4. Generate Prisma client and run migrations (includes initial Better Auth tables):
    ```bash
    npm run db:generate
    npm run db:migrate
    ```
-4. Start the app (and optionally the BullMQ worker in another terminal):
+   To regenerate Better Auth schema later (handles `server-only` imports in `src/lib/auth.js` and `src/lib/db.js`):
+   ```bash
+   # macOS/Linux
+   NODE_OPTIONS=--conditions=react-server npx @better-auth/cli generate
+   # PowerShell
+   $env:NODE_OPTIONS="--conditions=react-server"; npx @better-auth/cli generate
+   ```
+5. Start the app (and optionally the BullMQ worker in another terminal):
    ```bash
    npm run dev
    npm run worker

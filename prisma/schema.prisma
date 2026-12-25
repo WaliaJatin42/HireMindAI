@@ -10,9 +10,70 @@ datasource db {
 }
 
 // -----------------------------------------------------------------------------
+// Better Auth v1.x core models (prismaAdapter in src/lib/auth.js)
+// -----------------------------------------------------------------------------
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean
+  image         String?
+  createdAt     DateTime
+  updatedAt     DateTime
+  sessions      Session[]
+  accounts      Account[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime
+  updatedAt DateTime
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime
+  updatedAt             DateTime
+
+  @@map("account")
+}
+
+model Verification {
+  id         String    @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime?
+  updatedAt  DateTime?
+
+  @@map("verification")
+}
+
+// -----------------------------------------------------------------------------
 // Starter domain model placeholder.
-// Extend with Better Auth tables, organizations, jobs, candidates, and
-// pgvector embeddings (e.g. Unsupported("vector(1536)")) in Week 2+.
+// Extend with organizations, jobs, candidates, and pgvector embeddings
+// (e.g. Unsupported("vector(1536)")) in Week 2+.
 // -----------------------------------------------------------------------------
 model SystemHealthCheck {
   id        String   @id @default(cuid())
