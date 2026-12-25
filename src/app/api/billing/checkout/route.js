@@ -40,7 +40,7 @@ export async function POST(request) {
       const origin = env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
-        success_url: `${origin}/settings/billing?checkout=success`,
+        success_url: `${origin}/settings/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}/settings/billing?checkout=cancelled`,
         customer_email: actor.user?.email || undefined,
         metadata: {

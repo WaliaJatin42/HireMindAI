@@ -19,7 +19,9 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PageLoader } from "@/components/ui/rise-loader";
@@ -67,6 +69,7 @@ function DashboardShell({ children }) {
   const confirm = useConfirm();
   const searchInputRef = useRef(null);
   const searchBoxRef = useRef(null);
+  const notifBoxRef = useRef(null);
 
   const [orgs, setOrgs] = useState([]);
   const [activeOrgId, setActiveOrgId] = useState("");
@@ -76,6 +79,10 @@ function DashboardShell({ children }) {
   const [switching, setSwitching] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [clearedAt, setClearedAt] = useState(0);
+  const [dismissedIds, setDismissedIds] = useState([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   // Keep sidebar/top bar completely static while showing a centered 2-second RiseLoader on route switches.
@@ -110,6 +117,26 @@ function DashboardShell({ children }) {
       if (json.data.currentUser) {
         setCurrentUser(json.data.currentUser);
       }
+
+      const orgId = json.data.activeOrganizationId;
+      if (orgId) {
+        try {
+          const savedCleared = Number(localStorage.getItem(`hm_notif_cleared_${orgId}`) || "0");
+          const savedDismissed = JSON.parse(
+            localStorage.getItem(`hm_notif_dismissed_${orgId}`) || "[]",
+          );
+          if (active) {
+            setClearedAt(Number.isFinite(savedCleared) ? savedCleared : 0);
+            setDismissedIds(Array.isArray(savedDismissed) ? savedDismissed : []);
+          }
+        } catch {}
+
+        const notifRes = await fetch("/api/notifications");
+        if (notifRes.ok && active) {
+          const notifJson = await notifRes.json();
+          setNotifications(notifJson.data?.notifications ?? []);
+        }
+      }
     }
     loadOrgs();
     return () => {
@@ -127,12 +154,16 @@ function DashboardShell({ children }) {
       if (event.key === "Escape") {
         setOrgMenuOpen(false);
         setProfileMenuOpen(false);
+        setNotifMenuOpen(false);
         setSearchOpen(false);
       }
     }
     function handleClickOutside(event) {
       if (searchBoxRef.current && !searchBoxRef.current.contains(event.target)) {
         setSearchOpen(false);
+      }
+      if (notifBoxRef.current && !notifBoxRef.current.contains(event.target)) {
+        setNotifMenuOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -185,6 +216,47 @@ function DashboardShell({ children }) {
     setSearchOpen(false);
     router.push(`/candidates?q=${encodeURIComponent(q)}`);
   }
+
+  function formatNotifTime(iso) {
+    const date = new Date(iso);
+    const diffMs = Date.now() - date.getTime();
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return "Just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  function onDismissNotification(id) {
+    setDismissedIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      if (activeOrgId) {
+        try {
+          localStorage.setItem(`hm_notif_dismissed_${activeOrgId}`, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  }
+
+  function onClearAllNotifications() {
+    const nowTs = Date.now();
+    setClearedAt(nowTs);
+    if (activeOrgId) {
+      try {
+        localStorage.setItem(`hm_notif_cleared_${activeOrgId}`, String(nowTs));
+        localStorage.setItem(`hm_notif_dismissed_${activeOrgId}`, "[]");
+      } catch {}
+    }
+    setDismissedIds([]);
+  }
+
+  const visibleNotifications = notifications.filter(
+    (n) =>
+      new Date(n.createdAt).getTime() > clearedAt && !dismissedIds.includes(n.id),
+  );
+  const unreadCount = visibleNotifications.length;
 
   const activeOrg = orgs.find((o) => o.id === activeOrgId) || orgs[0] || null;
 
@@ -374,14 +446,125 @@ function DashboardShell({ children }) {
             ) : null}
           </div>
 
-          {/* Notification bell */}
-          <Link
-            href="/settings/audit-logs"
-            aria-label="Notifications and audit logs"
-            className="flex h-[36px] w-[38px] shrink-0 items-center justify-center rounded-[9px] border border-[#dde4f0] bg-white/90 text-[#18223a] transition-colors hover:bg-white"
-          >
-            <Bell className="size-[15px]" />
-          </Link>
+          {/* Notification bell + dropdown */}
+          <div ref={notifBoxRef} className="relative">
+            <button
+              type="button"
+              aria-label={`Notifications (${unreadCount} new)`}
+              onClick={() => {
+                setNotifMenuOpen((prev) => !prev);
+                setOrgMenuOpen(false);
+                setProfileMenuOpen(false);
+                setSearchOpen(false);
+              }}
+              className="relative flex h-[36px] w-[38px] shrink-0 items-center justify-center rounded-[9px] border border-[#dde4f0] bg-white/90 text-[#18223a] transition-colors hover:bg-white"
+            >
+              <Bell className="size-[15px]" />
+              {unreadCount > 0 ? (
+                <span className="absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#4d48d2] px-1 text-[10px] font-bold leading-none text-white shadow-xs">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              ) : null}
+            </button>
+
+            {notifMenuOpen ? (
+              <div className="absolute right-0 top-11 z-50 w-[340px] rounded-[14px] border border-[#dde4f0] bg-white shadow-[0_16px_44px_rgba(24,34,58,0.14)] sm:w-[370px]">
+                <div className="flex items-center justify-between border-b border-[#eef2fa] px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[14px] font-bold text-[#18223a]">Notifications</h3>
+                    <span className="rounded-full bg-[#eeedff] px-2 py-0.5 text-[10px] font-bold text-[#4d48d2]">
+                      {unreadCount} new
+                    </span>
+                  </div>
+                  {unreadCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={onClearAllNotifications}
+                      className="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-semibold text-[#526079] transition-colors hover:bg-[#f2f5fc] hover:text-[#dc2626]"
+                    >
+                      <Trash2 className="size-3" />
+                      Clear all
+                    </button>
+                  ) : null}
+                </div>
+
+                {visibleNotifications.length === 0 ? (
+                  <div className="px-4 py-10 text-center">
+                    <p className="text-[13px] font-semibold text-[#18223a]">All caught up!</p>
+                    <p className="mt-1 text-[11px] text-[#526079]">
+                      No new notifications right now.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="max-h-[380px] divide-y divide-[#eef2fa] overflow-y-auto">
+                    {visibleNotifications.map((item) => {
+                      const isMint = item.type === "billing" || item.type === "interview";
+                      return (
+                        <div
+                          key={item.id}
+                          className="group flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-[#f6f8fc]"
+                        >
+                          <span
+                            className={`mt-0.5 flex size-[28px] shrink-0 items-center justify-center rounded-[8px] ${
+                              isMint
+                                ? "bg-[#dff5eb] text-[#17634e]"
+                                : "bg-[#eeedff] text-[#4d48d2]"
+                            }`}
+                          >
+                            {item.type === "interview" ? (
+                              <Calendar className="size-[13px]" />
+                            ) : item.type === "billing" ? (
+                              <CreditCard className="size-[13px]" />
+                            ) : item.type === "job" ? (
+                              <Briefcase className="size-[13px]" />
+                            ) : item.type === "ai" ? (
+                              <Sparkles className="size-[13px]" />
+                            ) : (
+                              <FileText className="size-[13px]" />
+                            )}
+                          </span>
+                          <Link
+                            href={item.href || "/settings/audit-logs"}
+                            onClick={() => {
+                              onDismissNotification(item.id);
+                              setNotifMenuOpen(false);
+                            }}
+                            className="min-w-0 flex-1"
+                          >
+                            <p className="truncate text-[12px] font-semibold text-[#18223a]">
+                              {item.title}
+                            </p>
+                            <p className="truncate text-[11px] text-[#526079]">{item.subtitle}</p>
+                            <p className="mt-0.5 text-[10px] font-medium text-[#8b98ae]">
+                              {formatNotifTime(item.createdAt)}
+                            </p>
+                          </Link>
+                          <button
+                            type="button"
+                            aria-label="Dismiss notification"
+                            onClick={() => onDismissNotification(item.id)}
+                            className="rounded p-1 text-[#8b98ae] opacity-60 transition-opacity hover:bg-[#eef2fa] hover:text-[#18223a] group-hover:opacity-100"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="border-t border-[#eef2fa] px-4 py-2.5 text-center">
+                  <Link
+                    href="/settings/audit-logs"
+                    onClick={() => setNotifMenuOpen(false)}
+                    className="text-[12px] font-semibold text-[#4d48d2] hover:underline"
+                  >
+                    View all activity &nbsp;→
+                  </Link>
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           {/* Profile menu */}
           <div className="relative">

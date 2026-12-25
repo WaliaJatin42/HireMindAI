@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, CreditCard } from "lucide-react";
+import { Check, CreditCard, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,7 @@ export default function BillingPage() {
   const [interval, setInterval] = useState("MONTHLY");
   const [loading, setLoading] = useState(true);
   const [updatingCode, setUpdatingCode] = useState("");
+  const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -37,6 +38,28 @@ export default function BillingPage() {
   useEffect(() => {
     let active = true;
     async function init() {
+      const params = new URLSearchParams(window.location.search);
+      const checkoutStatus = params.get("checkout");
+      const sessionId = params.get("session_id");
+
+      if (checkoutStatus === "success") {
+        const syncRes = await fetch("/api/billing/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sessionId ? { sessionId } : {}),
+        });
+        const syncJson = await syncRes.json().catch(() => ({}));
+        if (!active) return;
+        if (syncRes.ok && syncJson.data?.synced) {
+          setMessage(
+            `Payment confirmed! Your workspace is now on the ${syncJson.data.subscription?.plan?.name || "upgraded"} plan.`,
+          );
+          window.history.replaceState({}, "", "/settings/billing");
+        } else if (!syncRes.ok) {
+          setErrorMessage(syncJson.error?.message || "Could not verify payment with Stripe.");
+        }
+      }
+
       const res = await fetch("/api/billing/status");
       const json = await res.json();
       if (!active) return;
@@ -54,6 +77,34 @@ export default function BillingPage() {
       active = false;
     };
   }, []);
+
+  async function onSyncStripe() {
+    setSyncing(true);
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const res = await fetch("/api/billing/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrorMessage(json.error?.message || "Could not sync billing status with Stripe.");
+        return;
+      }
+      if (json.data?.synced) {
+        setMessage(
+          `Synced with Stripe! Active plan: ${json.data.subscription?.plan?.name || "updated"}.`,
+        );
+      } else {
+        setMessage("Checked Stripe — no new completed checkout session found.");
+      }
+      await loadBilling();
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function onSelectPlan(planCode) {
     setUpdatingCode(planCode);
@@ -110,25 +161,41 @@ export default function BillingPage() {
           </p>
         </div>
 
-        <div className="bg-secondary flex rounded-lg p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => setInterval("MONTHLY")}
-            className={`rounded-md px-3 py-1.5 font-medium ${
-              interval === "MONTHLY" ? "bg-card shadow-sm" : "text-muted-foreground"
-            }`}
-          >
-            Monthly
-          </button>
-          <button
-            type="button"
-            onClick={() => setInterval("YEARLY")}
-            className={`rounded-md px-3 py-1.5 font-medium ${
-              interval === "YEARLY" ? "bg-card shadow-sm" : "text-muted-foreground"
-            }`}
-          >
-            Yearly (save 20%)
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {data.stripeConfigured ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={syncing}
+              onClick={onSyncStripe}
+              className="gap-1.5"
+            >
+              <RefreshCw className={`size-3.5 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Syncing…" : "Sync with Stripe"}
+            </Button>
+          ) : null}
+
+          <div className="bg-secondary flex rounded-lg p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setInterval("MONTHLY")}
+              className={`rounded-md px-3 py-1.5 font-medium ${
+                interval === "MONTHLY" ? "bg-card shadow-sm" : "text-muted-foreground"
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setInterval("YEARLY")}
+              className={`rounded-md px-3 py-1.5 font-medium ${
+                interval === "YEARLY" ? "bg-card shadow-sm" : "text-muted-foreground"
+              }`}
+            >
+              Yearly (save 20%)
+            </button>
+          </div>
         </div>
       </header>
 
@@ -275,9 +342,21 @@ export default function BillingPage() {
                       {new Date(inv.issuedAt).toLocaleString()}
                     </p>
                   </div>
-                  <Badge className="bg-success text-success-foreground border-transparent">
-                    {inv.status}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    {inv.hostedUrl ? (
+                      <a
+                        href={inv.hostedUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-medium text-primary underline"
+                      >
+                        View invoice
+                      </a>
+                    ) : null}
+                    <Badge className="bg-success text-success-foreground border-transparent">
+                      {inv.status}
+                    </Badge>
+                  </div>
                 </div>
               ))}
             </div>

@@ -177,3 +177,125 @@ export async function recordWebhookEventOnce(prismaClient, { provider, eventId, 
   });
   return { duplicate: false, event: created };
 }
+
+/**
+ * Idempotently activates a subscription and records its Invoice + Payment rows
+ * from a verified Stripe Checkout Session. Safe to call from both webhooks and
+ * the `/api/billing/sync` return handler without creating duplicates.
+ */
+export async function syncCompletedStripeSession(prismaClient, session, { organizationId } = {}) {
+  const targetOrgId = organizationId || session?.metadata?.organizationId;
+  if (!targetOrgId) {
+    throw new AppError("VALIDATION_ERROR", "Stripe session is missing organizationId metadata.", 400);
+  }
+  if (session.payment_status && session.payment_status !== "paid" && session.status !== "complete") {
+    return { synced: false, reason: "payment_not_completed" };
+  }
+
+  const plans = await ensureDefaultPlans(prismaClient);
+  const planCode = session.metadata?.planCode || "STARTER";
+  const interval = session.metadata?.interval === "YEARLY" ? "YEARLY" : "MONTHLY";
+  const targetPlan = plans.find((p) => p.code === planCode);
+  if (!targetPlan) {
+    throw new AppError("NOT_FOUND", `Unknown plan code: ${planCode}`, 404);
+  }
+
+  const now = new Date();
+  const periodEnd = new Date(now);
+  if (interval === "YEARLY") {
+    periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+  } else {
+    periodEnd.setMonth(periodEnd.getMonth() + 1);
+  }
+
+  const stripeCustomerId =
+    typeof session.customer === "string" ? session.customer : session.customer?.id || null;
+  const stripeSubscriptionId =
+    typeof session.subscription === "string"
+      ? session.subscription
+      : session.subscription?.id || null;
+  const stripeInvoiceId =
+    typeof session.invoice === "string"
+      ? session.invoice
+      : session.invoice?.id || `cs_inv_${session.id}`;
+  const stripePaymentId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id || `cs_pay_${session.id}`;
+
+  const hostedUrl =
+    typeof session.invoice === "object" ? session.invoice?.hosted_invoice_url || null : null;
+  const amountCents =
+    typeof session.amount_total === "number"
+      ? session.amount_total
+      : interval === "YEARLY"
+        ? targetPlan.yearlyPriceCents
+        : targetPlan.monthlyPriceCents;
+  const currency = String(session.currency || "usd").toUpperCase();
+
+  return prismaClient.$transaction(async (tx) => {
+    const subscription = await tx.subscription.upsert({
+      where: { organizationId: targetOrgId },
+      update: {
+        planId: targetPlan.id,
+        interval,
+        status: "ACTIVE",
+        stripeCustomerId,
+        stripeSubscriptionId,
+        currentPeriodStart: now,
+        currentPeriodEnd: amountCents > 0 ? periodEnd : null,
+        cancelAtPeriodEnd: false,
+      },
+      create: {
+        organizationId: targetOrgId,
+        planId: targetPlan.id,
+        interval,
+        status: "ACTIVE",
+        stripeCustomerId,
+        stripeSubscriptionId,
+        currentPeriodStart: now,
+        currentPeriodEnd: amountCents > 0 ? periodEnd : null,
+        cancelAtPeriodEnd: false,
+      },
+      include: { plan: true },
+    });
+
+    let invoice = null;
+    let payment = null;
+
+    if (amountCents > 0) {
+      invoice = await tx.invoice.upsert({
+        where: { stripeInvoiceId },
+        update: {
+          status: "paid",
+          ...(hostedUrl ? { hostedUrl } : {}),
+        },
+        create: {
+          organizationId: targetOrgId,
+          subscriptionId: subscription.id,
+          stripeInvoiceId,
+          amountCents,
+          currency,
+          status: "paid",
+          hostedUrl,
+          issuedAt: now,
+        },
+      });
+
+      payment = await tx.payment.upsert({
+        where: { stripePaymentId },
+        update: { status: "succeeded" },
+        create: {
+          organizationId: targetOrgId,
+          subscriptionId: subscription.id,
+          stripePaymentId,
+          amountCents,
+          currency,
+          status: "succeeded",
+        },
+      });
+    }
+
+    return { synced: true, subscription, invoice, payment };
+  });
+}

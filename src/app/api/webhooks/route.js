@@ -1,5 +1,9 @@
 import { apiError, apiSuccess, AppError, getRequestId } from "@/lib/api-response";
-import { ensureDefaultPlans, recordWebhookEventOnce } from "@/lib/billing";
+import {
+  ensureDefaultPlans,
+  recordWebhookEventOnce,
+  syncCompletedStripeSession,
+} from "@/lib/billing";
 import { db } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/logger";
@@ -63,28 +67,45 @@ export async function POST(request) {
       const plans = await ensureDefaultPlans(db);
 
       if (event.type === "checkout.session.completed") {
-        const planCode = obj.metadata?.planCode || "STARTER";
-        const interval = obj.metadata?.interval === "YEARLY" ? "YEARLY" : "MONTHLY";
-        const targetPlan = plans.find((p) => p.code === planCode);
-        if (targetPlan) {
-          await db.subscription.upsert({
-            where: { organizationId },
+        await syncCompletedStripeSession(db, obj, { organizationId });
+      } else if (event.type === "invoice.paid" || event.type === "invoice.payment_succeeded") {
+        const sub = await db.subscription.findUnique({ where: { organizationId } });
+        if (sub && obj.id) {
+          await db.invoice.upsert({
+            where: { stripeInvoiceId: obj.id },
             update: {
-              planId: targetPlan.id,
-              interval,
-              status: "ACTIVE",
-              stripeCustomerId: obj.customer || null,
-              stripeSubscriptionId: obj.subscription || null,
+              status: "paid",
+              hostedUrl: obj.hosted_invoice_url || null,
             },
             create: {
               organizationId,
-              planId: targetPlan.id,
-              interval,
-              status: "ACTIVE",
-              stripeCustomerId: obj.customer || null,
-              stripeSubscriptionId: obj.subscription || null,
+              subscriptionId: sub.id,
+              stripeInvoiceId: obj.id,
+              amountCents: obj.amount_paid ?? obj.amount_due ?? 0,
+              currency: String(obj.currency || "usd").toUpperCase(),
+              status: "paid",
+              hostedUrl: obj.hosted_invoice_url || null,
+              issuedAt: new Date(),
             },
           });
+          if (obj.payment_intent) {
+            const payId =
+              typeof obj.payment_intent === "string"
+                ? obj.payment_intent
+                : obj.payment_intent.id;
+            await db.payment.upsert({
+              where: { stripePaymentId: payId },
+              update: { status: "succeeded" },
+              create: {
+                organizationId,
+                subscriptionId: sub.id,
+                stripePaymentId: payId,
+                amountCents: obj.amount_paid ?? 0,
+                currency: String(obj.currency || "usd").toUpperCase(),
+                status: "succeeded",
+              },
+            });
+          }
         }
       } else if (event.type === "invoice.payment_failed") {
         await db.subscription.updateMany({
