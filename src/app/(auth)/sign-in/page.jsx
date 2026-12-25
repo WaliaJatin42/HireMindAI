@@ -1,12 +1,12 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, User } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Eye, EyeOff, Mail, ShieldCheck, User } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { signInSchema, totpCodeSchema } from "@/features/auth/schemas/auth-schemas";
+import { signInSchema } from "@/features/auth/schemas/auth-schemas";
 import { authClient } from "@/lib/auth-client";
 
 function GoogleIcon() {
@@ -36,8 +36,19 @@ function SignInContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next") || "/onboarding";
+
   const [mfaStep, setMfaStep] = useState(searchParams.get("mfa") === "1");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [otpDigits, setOtpDigits] = useState(["", "", "", "", "", ""]);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const otpRefs = useRef([]);
+
+  const [unverifiedEmail, setUnverifiedEmail] = useState("");
+  const [resendNotice, setResendNotice] = useState("");
+  const [resending, setResending] = useState(false);
+
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,13 +57,9 @@ function SignInContent() {
     defaultValues: { email: "", password: "" },
   });
 
-  const mfaForm = useForm({
-    resolver: zodResolver(totpCodeSchema),
-    defaultValues: { code: "" },
-  });
-
   async function onSubmit(values) {
     setErrorMessage("");
+    setPasswordError(false);
     setSubmitting(true);
     try {
       const result = await authClient.signIn.email({
@@ -63,14 +70,18 @@ function SignInContent() {
 
       if (result.error) {
         if (result.error.code === "EMAIL_NOT_VERIFIED") {
-          setErrorMessage("Please verify your email address before signing in.");
+          setUnverifiedEmail(values.email);
+          setResendNotice("");
           return;
         }
-        setErrorMessage(result.error.message || "Invalid email or password.");
+        setPasswordError(true);
+        setErrorMessage(result.error.message || "Try again or reset your password.");
         return;
       }
 
       if (result.data?.twoFactorRedirect) {
+        setOtpDigits(["", "", "", "", "", ""]);
+        setUseRecoveryCode(false);
         setMfaStep(true);
         return;
       }
@@ -82,18 +93,66 @@ function SignInContent() {
     }
   }
 
-  async function onVerifyMfa(values) {
+  function handleOtpChange(index, value) {
+    const digit = value.replace(/\D/g, "").slice(-1);
+    const next = [...otpDigits];
+    next[index] = digit;
+    setOtpDigits(next);
+    if (digit && index < 5) {
+      otpRefs.current[index + 1]?.focus();
+    }
+  }
+
+  function handleOtpKeyDown(index, event) {
+    if (event.key === "Backspace" && !otpDigits[index] && index > 0) {
+      otpRefs.current[index - 1]?.focus();
+    }
+  }
+
+  function handleOtpPaste(event) {
+    const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    event.preventDefault();
+    const next = ["", "", "", "", "", ""];
+    for (let i = 0; i < pasted.length; i += 1) {
+      next[i] = pasted[i];
+    }
+    setOtpDigits(next);
+    otpRefs.current[Math.min(5, pasted.length - 1)]?.focus();
+  }
+
+  async function onVerifyMfa(event) {
+    event.preventDefault();
     setErrorMessage("");
     setSubmitting(true);
     try {
-      const result = await authClient.twoFactor.verifyTotp({
-        code: values.code,
-        trustDevice: false,
-      });
+      let result;
+      if (useRecoveryCode) {
+        if (!recoveryCode.trim()) {
+          setErrorMessage("Enter one of your recovery codes.");
+          return;
+        }
+        result = await authClient.twoFactor.verifyBackupCode({
+          code: recoveryCode.trim(),
+          trustDevice: false,
+        });
+      } else {
+        const code = otpDigits.join("");
+        if (!/^\d{6}$/.test(code)) {
+          setErrorMessage("Enter all 6 digits from your authenticator app.");
+          return;
+        }
+        result = await authClient.twoFactor.verifyTotp({
+          code,
+          trustDevice: false,
+        });
+      }
+
       if (result.error) {
         setErrorMessage(result.error.message || "Invalid verification code.");
         return;
       }
+
       router.push(nextPath);
       router.refresh();
     } finally {
@@ -101,8 +160,29 @@ function SignInContent() {
     }
   }
 
+  async function onResendUnverified() {
+    if (!unverifiedEmail) return;
+    setResending(true);
+    setErrorMessage("");
+    setResendNotice("");
+    try {
+      const result = await authClient.sendVerificationEmail({
+        email: unverifiedEmail,
+        callbackURL: "/onboarding",
+      });
+      if (result?.error) {
+        setErrorMessage(result.error.message || "Could not resend verification email.");
+        return;
+      }
+      setResendNotice("Verification email sent. Check your inbox.");
+    } finally {
+      setResending(false);
+    }
+  }
+
   async function onGoogleSignIn() {
     setErrorMessage("");
+    setPasswordError(false);
     const result = await authClient.signIn.social({
       provider: "google",
       callbackURL: nextPath,
@@ -112,43 +192,127 @@ function SignInContent() {
     }
   }
 
+  // Image 8: Unverified email state (`Verify your email to log in`)
+  if (unverifiedEmail) {
+    return (
+      <div className="rounded-[20px] border border-white bg-white/95 p-[32px] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
+        <div className="mb-5 space-y-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] bg-[#eeedff] text-[#4d48d2]">
+              <Mail className="size-[15px]" />
+            </span>
+            <span className="text-[10px] font-bold tracking-[0.06em] text-[#4d48d2] uppercase">
+              EMAIL VERIFICATION
+            </span>
+          </div>
+          <h2 className="text-[26px] leading-tight font-bold tracking-tight text-[#18223a]">
+            Verify your email to log in
+          </h2>
+          <p className="text-[13px] text-[#526079]">
+            Your account is ready, but your email hasn’t been verified.
+          </p>
+        </div>
+
+        <div className="mb-4 flex items-start gap-2.5 rounded-[10px] bg-[#fef1f2] px-3.5 py-3">
+          <AlertTriangle className="mt-0.5 size-[16px] shrink-0 text-[#c93446]" />
+          <div className="space-y-0.5">
+            <p className="text-[12px] font-bold text-[#b8283b]">Verification is required</p>
+            <p className="text-[11px] leading-snug text-[#7a3c44]">
+              Verify {unverifiedEmail} before trying to log in again.
+            </p>
+          </div>
+        </div>
+
+        {errorMessage ? (
+          <p className="mb-3 rounded-[9px] bg-red-50 px-3 py-2 text-[12px] text-[#dc2626]">
+            {errorMessage}
+          </p>
+        ) : null}
+        {resendNotice ? (
+          <p className="mb-3 rounded-[9px] bg-[#dff5eb] px-3 py-2 text-[12px] text-[#14533c]">
+            {resendNotice}
+          </p>
+        ) : null}
+
+        <button
+          type="button"
+          disabled={resending}
+          onClick={onResendUnverified}
+          className="h-[42px] w-full rounded-[9px] bg-[#4d48d2] text-[13px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60"
+        >
+          {resending ? "Sending…" : "Resend verification email"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setUnverifiedEmail("");
+            setErrorMessage("");
+            setResendNotice("");
+          }}
+          className="mt-4 flex w-full items-center justify-center gap-1.5 text-[12px] font-semibold text-[#4d48d2] hover:underline"
+        >
+          <ArrowLeft className="size-3.5" />
+          Back to log in
+        </button>
+      </div>
+    );
+  }
+
+  // Image 5: MFA verification (`Verify it's you` with 6 OTP boxes + recovery code toggle)
   if (mfaStep) {
     return (
       <div className="rounded-[20px] border border-white bg-white/95 p-[32px] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
         <div className="mb-5 space-y-2">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-[30px] items-center justify-center rounded-[9px] bg-[#eeedff] text-[#4d48d2]">
-              <User className="size-[15px]" />
+            <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] bg-[#eeedff] text-[#4d48d2]">
+              <ShieldCheck className="size-[15px]" />
             </span>
             <span className="text-[10px] font-bold tracking-[0.06em] text-[#4d48d2] uppercase">
-              SECURITY CHECK
+              ACCOUNT SECURITY
             </span>
           </div>
-          <h2 className="text-[24px] font-bold tracking-tight text-[#18223a]">
+          <h2 className="text-[26px] leading-tight font-bold tracking-tight text-[#18223a]">
             Verify it’s you
           </h2>
           <p className="text-[13px] text-[#526079]">
-            Enter the 6-digit code from your authenticator app to finish signing in.
+            {useRecoveryCode
+              ? "Enter one of your saved recovery codes."
+              : "Enter the 6-digit code from your authenticator app."}
           </p>
         </div>
 
-        <form onSubmit={mfaForm.handleSubmit(onVerifyMfa)} className="space-y-4">
-          <div className="space-y-1.5">
-            <label htmlFor="code" className="block text-[12px] font-semibold text-[#18223a]">
-              Authentication code
-            </label>
+        <form onSubmit={onVerifyMfa} className="space-y-4">
+          {useRecoveryCode ? (
             <input
-              id="code"
-              inputMode="numeric"
+              type="text"
               autoComplete="one-time-code"
-              placeholder="123456"
-              className="h-[42px] w-full rounded-[9px] border border-[#dde4f0] bg-white px-3 text-[13px] text-[#18223a] placeholder:text-[#8b98ae] focus:border-[#4d48d2] focus:outline-none focus:ring-2 focus:ring-[#4d48d2]/15"
-              {...mfaForm.register("code")}
+              value={recoveryCode}
+              onChange={(e) => setRecoveryCode(e.target.value)}
+              placeholder="e.g. abcde-12345"
+              className="h-[44px] w-full rounded-[9px] border border-[#dde4f0] bg-white px-3 text-center font-mono text-[14px] text-[#18223a] focus:border-[#4d48d2] focus:outline-none focus:ring-2 focus:ring-[#4d48d2]/15"
             />
-            {mfaForm.formState.errors.code ? (
-              <p className="text-[11px] text-[#dc2626]">{mfaForm.formState.errors.code.message}</p>
-            ) : null}
-          </div>
+          ) : (
+            <div className="grid grid-cols-6 gap-2" onPaste={handleOtpPaste}>
+              {otpDigits.map((digit, index) => (
+                <input
+                  key={index}
+                  ref={(el) => {
+                    otpRefs.current[index] = el;
+                  }}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={1}
+                  value={digit}
+                  placeholder="–"
+                  onChange={(e) => handleOtpChange(index, e.target.value)}
+                  onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                  className="h-[48px] w-full rounded-[9px] border border-[#dde4f0] bg-white text-center font-mono text-[18px] font-bold text-[#18223a] placeholder:text-[#8b98ae] focus:border-[#4d48d2] focus:outline-none focus:ring-2 focus:ring-[#4d48d2]/15"
+                />
+              ))}
+            </div>
+          )}
 
           {errorMessage ? (
             <p className="rounded-[9px] bg-red-50 px-3 py-2 text-[12px] text-[#dc2626]">
@@ -161,31 +325,57 @@ function SignInContent() {
             disabled={submitting}
             className="h-[42px] w-full rounded-[9px] bg-[#4d48d2] text-[13px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60"
           >
-            {submitting ? "Verifying…" : "Verify & log in"}
+            {submitting ? "Verifying…" : "Verify and log in"}
           </button>
         </form>
+
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMessage("");
+            setUseRecoveryCode((prev) => !prev);
+          }}
+          className="mt-4 block w-full text-center text-[12px] font-semibold text-[#4d48d2] hover:underline"
+        >
+          {useRecoveryCode ? "Use authenticator code instead" : "Use a recovery code"}
+        </button>
       </div>
     );
   }
 
+  // Standard Log in + Image 7 Wrong password error state
   return (
     <div className="rounded-[20px] border border-white bg-white/95 p-[32px] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
-      <div className="mb-6 space-y-2">
+      <div className="mb-5 space-y-2">
         <div className="flex items-center gap-2.5">
           <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] bg-[#eeedff] text-[#4d48d2]">
             <User className="size-[15px]" />
           </span>
           <span className="text-[10px] font-bold tracking-[0.06em] text-[#4d48d2] uppercase">
-            WELCOME BACK
+            {passwordError ? "SIGN-IN ERROR" : "WELCOME BACK"}
           </span>
         </div>
         <h2 className="text-[26px] leading-tight font-bold tracking-tight text-[#18223a]">
           Log in to HireMind
         </h2>
         <p className="text-[13px] text-[#526079]">
-          Pick up where you left off in your hiring workspace.
+          {passwordError
+            ? "Use your work email to access your workspace."
+            : "Pick up where you left off in your hiring workspace."}
         </p>
       </div>
+
+      {passwordError ? (
+        <div className="mb-4 flex items-start gap-2.5 rounded-[10px] bg-[#fef1f2] px-3.5 py-3">
+          <AlertTriangle className="mt-0.5 size-[16px] shrink-0 text-[#c93446]" />
+          <div className="space-y-0.5">
+            <p className="text-[12px] font-bold text-[#b8283b]">Incorrect password</p>
+            <p className="text-[11px] leading-snug text-[#7a3c44]">
+              {errorMessage || "Try again or reset your password."}
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
         <div className="space-y-1.5">
@@ -215,8 +405,19 @@ function SignInContent() {
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
               placeholder="••••••••••••"
-              className="h-[42px] w-full rounded-[9px] border border-[#dde4f0] bg-white px-3 pr-10 text-[13px] text-[#18223a] placeholder:text-[#8b98ae] focus:border-[#4d48d2] focus:outline-none focus:ring-2 focus:ring-[#4d48d2]/15"
-              {...form.register("password")}
+              className={`h-[42px] w-full rounded-[9px] border bg-white px-3 pr-10 text-[13px] text-[#18223a] placeholder:text-[#8b98ae] focus:outline-none focus:ring-2 ${
+                passwordError
+                  ? "border-[#dc2626] focus:border-[#dc2626] focus:ring-[#dc2626]/15"
+                  : "border-[#dde4f0] focus:border-[#4d48d2] focus:ring-[#4d48d2]/15"
+              }`}
+              {...form.register("password", {
+                onChange: () => {
+                  if (passwordError) {
+                    setPasswordError(false);
+                    setErrorMessage("");
+                  }
+                },
+              })}
             />
             <button
               type="button"
@@ -241,7 +442,7 @@ function SignInContent() {
           </Link>
         </div>
 
-        {errorMessage ? (
+        {!passwordError && errorMessage ? (
           <p className="rounded-[9px] bg-red-50 px-3 py-2 text-[12px] text-[#dc2626]">
             {errorMessage}
           </p>
