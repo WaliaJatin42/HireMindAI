@@ -3,18 +3,59 @@ import { requirePermission } from "@/lib/auth-context";
 import { db } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/permissions";
 
-const FUNNEL_ORDER = [
-  { key: "APPLIED", label: "Applied" },
-  { key: "UNDER_REVIEW", label: "Under review" },
-  { key: "SHORTLISTED", label: "Shortlisted" },
-  { key: "INTERVIEW", label: "Interview" },
-  { key: "OFFER", label: "Offer" },
-  { key: "HIRED", label: "Hired" },
+const FUNNEL_STAGES = [
+  { key: "APPLIED", label: "Applied", matchStages: ["APPLIED", "UNDER_REVIEW", "SHORTLISTED", "INTERVIEW", "OFFER", "HIRED"] },
+  { key: "UNDER_REVIEW", label: "Screened", matchStages: ["UNDER_REVIEW", "SHORTLISTED", "INTERVIEW", "OFFER", "HIRED"] },
+  { key: "SHORTLISTED", label: "Shortlisted", matchStages: ["SHORTLISTED", "INTERVIEW", "OFFER", "HIRED"] },
+  { key: "INTERVIEW", label: "Interviewed", matchStages: ["INTERVIEW", "OFFER", "HIRED"] },
+  { key: "HIRED", label: "Hired", matchStages: ["HIRED"] },
 ];
 
+const ACTIVITY_LABELS = {
+  "application.created": { title: "New application submitted", type: "application" },
+  "application.stage_changed": { title: "Application stage updated", type: "status" },
+  "candidate.created": { title: "Candidate added to pipeline", type: "application" },
+  "candidate.uploaded": { title: "Resume uploaded for screening", type: "application" },
+  "candidate.merged": { title: "Duplicate candidate records merged", type: "status" },
+  "candidate.deleted": { title: "Candidate record permanently deleted", type: "status" },
+  "job.created": { title: "New job draft created", type: "job" },
+  "job.published": { title: "Job vacancy published", type: "job" },
+  "job.closed": { title: "Job vacancy closed", type: "job" },
+  "job.updated": { title: "Job details updated", type: "job" },
+  "interview.scheduled": { title: "Interview scheduled", type: "interview" },
+  "interview.rescheduled": { title: "Interview rescheduled", type: "interview" },
+  "interview.cancelled": { title: "Interview cancelled", type: "interview" },
+  "interview_feedback.submitted": { title: "Interview feedback submitted", type: "status" },
+  "interview_questions.generated": { title: "AI interview guide generated", type: "ai" },
+  "billing.plan_changed": { title: "Subscription plan updated", type: "status" },
+  "organization.created": { title: "Workspace created", type: "status" },
+  "member.invited": { title: "Team invitation sent", type: "application" },
+  "member.joined": { title: "Team member joined workspace", type: "status" },
+};
+
+function formatActivityRow(event) {
+  const meta = event.metadata && typeof event.metadata === "object" ? event.metadata : {};
+  const mapped = ACTIVITY_LABELS[event.action] || {
+    title: String(event.action || "Workspace event").replaceAll(".", " · ").replaceAll("_", " "),
+    type: "status",
+  };
+  const actorLabel = event.actor?.name || event.actor?.email || "System";
+  const detail = meta.title || meta.toStage || meta.planCode || actorLabel;
+  return {
+    id: event.id,
+    action: event.action,
+    targetType: event.targetType,
+    type: mapped.type,
+    title: mapped.title,
+    subtitle: detail === actorLabel ? actorLabel : `${detail} · ${actorLabel}`,
+    actorLabel,
+    createdAt: event.createdAt,
+  };
+}
+
 /**
- * Module B: Real database-computed dashboard stats & bottleneck insights.
- * Includes live upcoming interview count from Module H.
+ * Module B: Live database-computed dashboard stats, funnel percentages,
+ * structured insights, and readable activity feed matching Figma 05 · Hiring dashboard (37:7).
  */
 export async function GET(request) {
   const requestId = getRequestId(request.headers);
@@ -22,21 +63,44 @@ export async function GET(request) {
     const { actor } = await requirePermission(PERMISSIONS.ORG_READ, request.headers);
     const organizationId = actor.organizationId;
 
+    const url = new URL(request.url);
+    const rawDays = url.searchParams.get("days") || "30";
+    const days = rawDays === "all" ? null : Math.max(1, Math.min(365, Number(rawDays) || 30));
+    const now = new Date();
+    const periodStart = days ? new Date(now.getTime() - days * 24 * 60 * 60 * 1000) : null;
+    const priorStart = days ? new Date(now.getTime() - days * 2 * 24 * 60 * 60 * 1000) : null;
+    const next7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
     const [
       totalJobs,
       publishedJobsCount,
       totalCandidates,
+      candidatesInPeriod,
+      candidatesPriorPeriod,
       stageGroups,
       openJobs,
       recentActivity,
       upcomingInterviews,
+      interviewsNeedingFeedback,
+      hiredInPeriod,
     ] = await Promise.all([
       db.job.count({ where: { organizationId } }),
       db.job.count({ where: { organizationId, status: "PUBLISHED" } }),
       db.candidate.count({ where: { organizationId } }),
+      periodStart
+        ? db.candidate.count({ where: { organizationId, createdAt: { gte: periodStart } } })
+        : Promise.resolve(null),
+      priorStart && periodStart
+        ? db.candidate.count({
+            where: { organizationId, createdAt: { gte: priorStart, lt: periodStart } },
+          })
+        : Promise.resolve(null),
       db.application.groupBy({
         by: ["stage"],
-        where: { organizationId },
+        where: {
+          organizationId,
+          ...(periodStart ? { appliedAt: { gte: periodStart } } : {}),
+        },
         _count: { _all: true },
       }),
       db.job.findMany({
@@ -53,14 +117,28 @@ export async function GET(request) {
       db.auditLog.findMany({
         where: { organizationId },
         orderBy: { createdAt: "desc" },
-        take: 8,
+        take: 6,
         include: { actor: { select: { name: true, email: true } } },
       }),
       db.interview.count({
         where: {
           organizationId,
           status: { in: ["SCHEDULED", "RESCHEDULED"] },
-          scheduledStart: { gte: new Date() },
+          scheduledStart: { gte: now, lte: next7Days },
+        },
+      }),
+      db.interview.count({
+        where: {
+          organizationId,
+          status: "COMPLETED",
+          feedbacks: { none: {} },
+        },
+      }),
+      db.application.count({
+        where: {
+          organizationId,
+          stage: "HIRED",
+          ...(periodStart ? { updatedAt: { gte: periodStart } } : {}),
         },
       }),
     ]);
@@ -72,18 +150,34 @@ export async function GET(request) {
       .filter(([stage]) => !["HIRED", "REJECTED", "WITHDRAWN"].includes(stage))
       .reduce((sum, [, count]) => sum + count, 0);
 
+    const needReviewCount = countsByStage.APPLIED ?? 0;
     const shortlistedCount = countsByStage.SHORTLISTED ?? 0;
     const hiredCount = countsByStage.HIRED ?? 0;
     const rejectedCount = countsByStage.REJECTED ?? 0;
     const withdrawnCount = countsByStage.WITHDRAWN ?? 0;
 
-    const funnel = FUNNEL_ORDER.map((item) => ({
-      stage: item.key,
-      label: item.label,
-      count: countsByStage[item.key] ?? 0,
+    // Cumulative progression funnel matching Figma (`Applied` -> `Screened` -> `Shortlisted` -> `Interviewed` -> `Hired`)
+    const stageCountsCumulative = FUNNEL_STAGES.map((stage) => {
+      const count = stage.matchStages.reduce((sum, s) => sum + (countsByStage[s] ?? 0), 0);
+      return { stage: stage.key, label: stage.label, count };
+    });
+    const topOfFunnel = stageCountsCumulative[0]?.count ?? 0;
+    const funnel = stageCountsCumulative.map((item) => ({
+      ...item,
+      percent: topOfFunnel > 0 ? Math.round((item.count / topOfFunnel) * 100) : 0,
     }));
 
-    // Compute insights directly from database metrics (AI only explains them, never invents them).
+    const overallConversionPercent =
+      topOfFunnel > 0 ? Number(((hiredCount / topOfFunnel) * 100).toFixed(2)) : 0;
+
+    let candidatesDeltaPercent = null;
+    if (candidatesInPeriod !== null && candidatesPriorPeriod !== null && candidatesPriorPeriod > 0) {
+      candidatesDeltaPercent = Math.round(
+        ((candidatesInPeriod - candidatesPriorPeriod) / candidatesPriorPeriod) * 100,
+      );
+    }
+
+    // Structured SQL-derived insights matching Figma `AI insights` card slots.
     const mostAppliedJob =
       openJobs.length > 0
         ? [...openJobs].sort((a, b) => b._count.applications - a._count.applications)[0]
@@ -106,7 +200,7 @@ export async function GET(request) {
       if (from.count > 0 && drop > 0 && (!biggestDropOff || drop > biggestDropOff.dropCount)) {
         biggestDropOff = {
           fromStage: from.label,
-          toStage: to.label,
+          toStage: to.label.toLowerCase(),
           dropCount: drop,
           dropRatePercent: Math.round((drop / from.count) * 100),
         };
@@ -117,54 +211,72 @@ export async function GET(request) {
       ? Math.max(
           0,
           Math.floor(
-            (Date.now() - new Date(longestOpenJob.publishedAt ?? longestOpenJob.createdAt).getTime()) /
+            (now.getTime() - new Date(longestOpenJob.publishedAt ?? longestOpenJob.createdAt).getTime()) /
               (1000 * 60 * 60 * 24),
           ),
         )
       : null;
 
-    const insights = [];
+    const structuredInsights = [];
     if (mostAppliedJob) {
-      insights.push(
-        `Most-applied role: ${mostAppliedJob.title} (${mostAppliedJob._count.applications} applications).`,
-      );
+      structuredInsights.push({
+        label: "MOST APPLIED",
+        text: `${mostAppliedJob.title} · ${mostAppliedJob._count.applications} applications`,
+      });
     }
     if (biggestDropOff) {
-      insights.push(
-        `Biggest drop-off: ${biggestDropOff.fromStage} → ${biggestDropOff.toStage} (-${biggestDropOff.dropCount}, ${biggestDropOff.dropRatePercent}%).`,
-      );
+      structuredInsights.push({
+        label: "BIGGEST DROP-OFF",
+        text: `${biggestDropOff.fromStage} → ${biggestDropOff.toStage} · ${biggestDropOff.dropRatePercent}% drop-off`,
+      });
     }
     if (longestOpenJob && daysOpen !== null) {
-      insights.push(`Longest-open vacancy: ${longestOpenJob.title} (${daysOpen} days open).`);
+      structuredInsights.push({
+        label: "LONGEST OPEN",
+        text: `${longestOpenJob.title} · open for ${daysOpen} days`,
+      });
     }
-    if ((countsByStage.APPLIED ?? 0) > (countsByStage.UNDER_REVIEW ?? 0) + shortlistedCount) {
-      insights.push("Bottleneck signal: candidates are accumulating in Applied awaiting review.");
+    if (interviewsNeedingFeedback > 0) {
+      structuredInsights.push({
+        label: "BOTTLENECK",
+        text: `${interviewsNeedingFeedback} interview${interviewsNeedingFeedback === 1 ? "" : "s"} still need feedback`,
+      });
+    } else if (needReviewCount > 0) {
+      structuredInsights.push({
+        label: "BOTTLENECK",
+        text: `${needReviewCount} application${needReviewCount === 1 ? "" : "s"} waiting for review`,
+      });
     }
 
     return apiSuccess(
       {
+        rangeDays: days ?? "all",
         greetingName: actor.user.name?.split(" ")[0] || "there",
+        fullName: actor.user.name || actor.user.email || "Account",
         organizationName: actor.organization?.name ?? "Your workspace",
         kpis: {
           totalJobs,
           publishedJobs: publishedJobsCount,
           totalCandidates,
+          candidatesDeltaPercent,
           activeApplications,
+          needReviewCount,
           shortlisted: shortlistedCount,
           upcomingInterviews,
-          hired: hiredCount,
+          hired: hiredInPeriod,
+          hiredTotal: hiredCount,
           rejected: rejectedCount,
           withdrawn: withdrawnCount,
         },
         funnel,
-        insights,
-        recentActivity: recentActivity.map((event) => ({
-          id: event.id,
-          action: event.action,
-          targetType: event.targetType,
-          actorLabel: event.actor?.name || event.actor?.email || "System",
-          createdAt: event.createdAt,
-        })),
+        overallConversion: {
+          hires: hiredCount,
+          total: topOfFunnel,
+          percent: overallConversionPercent,
+        },
+        structuredInsights,
+        insights: structuredInsights.map((i) => `${i.label}: ${i.text}`),
+        recentActivity: recentActivity.map(formatActivityRow),
       },
       200,
       requestId,

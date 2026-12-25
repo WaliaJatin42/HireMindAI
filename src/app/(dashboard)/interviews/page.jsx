@@ -82,18 +82,52 @@ export default function InterviewsPage() {
   }, []);
 
   useEffect(() => {
-    loadData();
-    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (detected && TIMEZONES.includes(detected)) {
-      setTimezone(detected);
+    let active = true;
+    async function init() {
+      const res = await fetch("/api/interviews");
+      const json = await res.json();
+      if (!active) return;
+      if (!res.ok) {
+        setErrorMessage(json.error?.message || "Could not load interviews.");
+        setLoading(false);
+        return;
+      }
+      setInterviews(json.data.interviews ?? []);
+      const apps = json.data.applications ?? [];
+      setApplications(apps);
+      setMembers(json.data.members ?? []);
+      const jobList = json.data.jobs ?? [];
+      setJobs(jobList);
+      setApplicationId((prev) => prev || apps[0]?.id || "");
+      setSelectedJobId((prev) => prev || jobList[0]?.id || "");
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (detected && TIMEZONES.includes(detected)) {
+        setTimezone(detected);
+      }
+      setLoading(false);
     }
-  }, [loadData]);
+    init();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
-    if (selectedJobId) {
-      loadQuestions(selectedJobId);
+    if (!selectedJobId) return;
+    let active = true;
+    async function fetchQuestions() {
+      const res = await fetch(`/api/ai/interview-questions?jobId=${encodeURIComponent(selectedJobId)}`);
+      if (!res.ok || !active) return;
+      const json = await res.json();
+      if (!active) return;
+      setQuestions(json.data.questions ?? []);
+      setScorecards(json.data.scorecards ?? []);
     }
-  }, [selectedJobId, loadQuestions]);
+    fetchQuestions();
+    return () => {
+      active = false;
+    };
+  }, [selectedJobId]);
 
   async function onSchedule(event) {
     event.preventDefault();

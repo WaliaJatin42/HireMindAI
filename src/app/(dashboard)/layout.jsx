@@ -1,60 +1,80 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
-  Bot,
+  Bell,
   Briefcase,
-  CalendarClock,
-  ClipboardCheck,
-  Columns3,
+  Calendar,
+  ChevronDown,
   CreditCard,
-  LayoutDashboard,
+  FileText,
+  LayoutGrid,
   LogOut,
+  Plus,
   ScrollText,
+  Search,
   Settings,
   ShieldCheck,
   Sparkles,
   Users,
-  UserCheck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 
-const primaryNav = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+const workspaceNav = [
+  { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
   { href: "/jobs", label: "Jobs", icon: Briefcase },
   { href: "/candidates", label: "Candidates", icon: Users },
-  { href: "/pipeline", label: "Pipeline", icon: Columns3 },
-  { href: "/screening", label: "AI Screening", icon: Sparkles },
-  { href: "/interviews", label: "Interviews", icon: CalendarClock },
-  { href: "/assistant", label: "AI Assistant", icon: Bot },
+  { href: "/pipeline", label: "Applications", icon: FileText },
+  { href: "/interviews", label: "Interviews", icon: Calendar },
+  { href: "/assistant", label: "AI Assistant", icon: Sparkles },
   { href: "/reports", label: "Reports", icon: BarChart3 },
 ];
 
-const settingsNav = [
-  { href: "/onboarding", label: "New org", icon: ClipboardCheck },
-  { href: "/settings/team", label: "Team & Roles", icon: UserCheck },
-  { href: "/settings/organization", label: "Organisation", icon: Settings },
+const organisationNav = [
+  { href: "/settings/team", label: "Team", icon: Users },
   { href: "/settings/billing", label: "Billing", icon: CreditCard },
-  { href: "/settings/security", label: "Security & MFA", icon: ShieldCheck },
-  { href: "/settings/audit-logs", label: "Audit Logs", icon: ScrollText },
+  { href: "/settings/organization", label: "Settings", icon: Settings },
+];
+
+const quickJumpItems = [
+  { href: "/dashboard", label: "Dashboard" },
+  { href: "/jobs", label: "Jobs" },
+  { href: "/jobs/new", label: "Create new job" },
+  { href: "/candidates", label: "Candidates" },
+  { href: "/pipeline", label: "Applications pipeline" },
+  { href: "/screening", label: "AI Resume Screening" },
+  { href: "/interviews", label: "Interviews & AI Guide" },
+  { href: "/assistant", label: "AI Assistant" },
+  { href: "/reports", label: "Reports & Analytics" },
+  { href: "/settings/team", label: "Team & Roles" },
+  { href: "/settings/billing", label: "Billing & Plans" },
+  { href: "/settings/security", label: "Security & MFA" },
+  { href: "/settings/audit-logs", label: "Audit logs" },
 ];
 
 /**
- * Workspace sidebar shell matching Figma frames 05, 14–16 (`224px` Sidebar + Workspace).
+ * Exact workspace shell matching Figma 05 · Hiring dashboard (node 37:7) and uploaded screenshot.
  */
 export default function DashboardLayout({ children }) {
   const pathname = usePathname();
   const router = useRouter();
+  const searchInputRef = useRef(null);
+  const searchBoxRef = useRef(null);
+
   const [orgs, setOrgs] = useState([]);
   const [activeOrgId, setActiveOrgId] = useState("");
+  const [currentUser, setCurrentUser] = useState({ name: "Account", email: "" });
   const [mfaRequired, setMfaRequired] = useState(false);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(true);
   const [switching, setSwitching] = useState(false);
+  const [orgMenuOpen, setOrgMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -71,6 +91,9 @@ export default function DashboardLayout({ children }) {
       setActiveOrgId(json.data.activeOrganizationId ?? "");
       setMfaRequired(Boolean(json.data.mfaRequired));
       setTwoFactorEnabled(Boolean(json.data.twoFactorEnabled));
+      if (json.data.currentUser) {
+        setCurrentUser(json.data.currentUser);
+      }
     }
     loadOrgs();
     return () => {
@@ -78,8 +101,34 @@ export default function DashboardLayout({ children }) {
     };
   }, [pathname, router]);
 
-  async function onSwitchOrg(event) {
-    const nextOrgId = event.target.value;
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      }
+      if (event.key === "Escape") {
+        setOrgMenuOpen(false);
+        setProfileMenuOpen(false);
+        setSearchOpen(false);
+      }
+    }
+    function handleClickOutside(event) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target)) {
+        setSearchOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  async function onSwitchOrg(nextOrgId) {
+    setOrgMenuOpen(false);
     if (!nextOrgId || nextOrgId === activeOrgId) return;
     setSwitching(true);
     try {
@@ -99,107 +148,287 @@ export default function DashboardLayout({ children }) {
   }
 
   async function onSignOut() {
+    setProfileMenuOpen(false);
     await authClient.signOut();
     router.push("/sign-in");
     router.refresh();
   }
 
+  function onSearchSubmit(event) {
+    event.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) return;
+    setSearchOpen(false);
+    router.push(`/candidates?q=${encodeURIComponent(q)}`);
+  }
+
+  const activeOrg = orgs.find((o) => o.id === activeOrgId) || orgs[0] || null;
+
+  const filteredQuickJump = searchQuery.trim()
+    ? quickJumpItems.filter((item) =>
+        item.label.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+      )
+    : quickJumpItems.slice(0, 7);
+
   const renderLink = (item) => {
     const Icon = item.icon;
     const isActive =
-      pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+      pathname === item.href ||
+      (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`)) ||
+      (item.href === "/pipeline" && pathname.startsWith("/screening")) ||
+      (item.href === "/settings/organization" &&
+        (pathname.startsWith("/settings/security") ||
+          pathname.startsWith("/settings/audit-logs")));
     return (
       <Link
         key={item.href}
         href={item.href}
-        className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+        className={`flex items-center gap-[10px] rounded-[8px] px-[10px] py-[9px] text-[13px] transition-colors ${
           isActive
-            ? "bg-accent text-accent-foreground"
-            : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+            ? "bg-[#eeedff] font-bold text-[#4d48d2]"
+            : "font-medium text-[#526079] hover:bg-white/70 hover:text-[#18223a]"
         }`}
       >
-        <Icon className="size-4 shrink-0" />
+        <Icon className="size-[16px] shrink-0" strokeWidth={isActive ? 2.2 : 1.75} />
         <span className="truncate">{item.label}</span>
       </Link>
     );
   };
 
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
-      {/* Sidebar — 224px on desktop matching Figma */}
-      <aside className="hm-glass border-border flex w-full shrink-0 flex-col border-b md:min-h-screen md:w-56 md:border-r md:border-b-0">
-        <div className="flex items-center justify-between gap-2 px-4 py-4">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
-            <span className="bg-primary text-primary-foreground flex size-7 items-center justify-center rounded-lg text-xs font-semibold shadow-sm">
-              H
+    <div className="hm-dashboard-canvas flex min-h-screen flex-col md:flex-row">
+      {/* Sidebar — 224px frosted glass matching screenshot exactly */}
+      <aside className="hm-sidebar flex w-full shrink-0 flex-col gap-[16px] border-b p-[18px] md:min-h-screen md:w-[224px] md:border-r md:border-b-0">
+        <div className="flex items-center justify-between gap-2">
+          <Link href="/dashboard" className="flex items-center gap-[9px]">
+            <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[9px] bg-[#4d48d2] shadow-sm">
+              <Image
+                src="/figma/hiremind-logo-mark.svg"
+                alt=""
+                width={16}
+                height={16}
+                unoptimized
+                priority
+              />
             </span>
-            <span className="text-foreground text-sm font-semibold tracking-tight">
+            <span className="text-[19px] font-bold tracking-tight text-[#18223a]">
               HireMind AI
             </span>
           </Link>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 md:hidden"
+          <button
+            type="button"
             onClick={onSignOut}
             aria-label="Sign out"
+            className="flex size-8 items-center justify-center rounded-lg text-[#526079] hover:bg-white/70 md:hidden"
           >
             <LogOut className="size-4" />
-          </Button>
+          </button>
         </div>
 
-        <div className="px-3 pb-3">
-          {orgs.length > 0 ? (
-            <select
-              aria-label="Switch organization"
-              value={activeOrgId}
-              onChange={onSwitchOrg}
-              disabled={switching}
-              className="border-input bg-card h-9 w-full rounded-lg border px-2.5 text-xs font-medium"
-            >
-              {orgs.map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.name} ({org.role})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <Badge variant="outline" className="w-full justify-center">
-              No organization yet
-            </Badge>
-          )}
-        </div>
-
-        <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:overflow-visible">
-          <p className="text-muted-foreground hidden px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wider uppercase md:block">
-            Workspace
+        <nav className="flex gap-1 overflow-x-auto pb-1 md:flex-col md:gap-[4px] md:overflow-visible">
+          <p className="hidden px-[10px] py-[7px] text-[10px] font-bold tracking-[0.06em] text-[#526079] uppercase md:block">
+            WORKSPACE
           </p>
-          {primaryNav.map(renderLink)}
+          {workspaceNav.map(renderLink)}
 
-          <p className="text-muted-foreground hidden px-3 pt-5 pb-1 text-[11px] font-semibold tracking-wider uppercase md:block">
-            Administration
+          <p className="hidden px-[10px] pt-[12px] pb-[6px] text-[10px] font-bold tracking-[0.06em] text-[#526079] uppercase md:block">
+            ORGANISATION
           </p>
-          {settingsNav.map(renderLink)}
+          {organisationNav.map(renderLink)}
         </nav>
 
-        <div className="border-border hidden border-t p-3 md:block">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground w-full justify-start gap-2"
-            onClick={onSignOut}
-          >
-            <LogOut className="size-4" />
-            Sign out
-          </Button>
+        {/* Sits directly under Settings matching Figma 37:338 & uploaded screenshot */}
+        <div className="hm-tips-card hidden flex-col gap-[6px] rounded-[14px] p-[12px] md:flex">
+          <p className="text-[12px] font-bold text-[#4d48d2]">✦ Human-led hiring</p>
+          <p className="text-[11px] text-[#526079]">AI assists. Your team decides.</p>
         </div>
       </aside>
 
-      {/* Main Workspace */}
+      {/* Workspace column */}
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top bar — 68px frosted glass matching screenshot */}
+        <header className="hm-topbar sticky top-0 z-20 flex h-[68px] shrink-0 items-center gap-3 border-b px-4 md:px-[26px]">
+          <div className="relative">
+            <button
+              type="button"
+              disabled={switching}
+              onClick={() => {
+                setOrgMenuOpen((prev) => !prev);
+                setProfileMenuOpen(false);
+                setSearchOpen(false);
+              }}
+              className="flex items-center gap-[8px] rounded-[9px] px-1.5 py-1 transition-colors hover:bg-white/70"
+            >
+              <span className="flex size-[28px] shrink-0 items-center justify-center rounded-[9px] bg-[#dff5eb] text-[#17634e]">
+                <Briefcase className="size-[15px]" />
+              </span>
+              <span className="max-w-[180px] truncate text-[13px] font-semibold text-[#18223a]">
+                {activeOrg ? activeOrg.name : "Create organization"}
+              </span>
+              <ChevronDown className="size-[14px] text-[#526079]" />
+            </button>
+
+            {orgMenuOpen ? (
+              <div className="absolute left-0 top-11 z-30 w-60 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+                {orgs.map((org) => (
+                  <button
+                    key={org.id}
+                    type="button"
+                    onClick={() => onSwitchOrg(org.id)}
+                    className={`flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-left text-[12px] ${
+                      org.id === activeOrgId
+                        ? "bg-[#eeedff] font-semibold text-[#4d48d2]"
+                        : "text-[#18223a] hover:bg-[#f2f5fc]"
+                    }`}
+                  >
+                    <span className="truncate">{org.name}</span>
+                    <span className="ml-2 text-[10px] uppercase text-[#526079]">{org.role}</span>
+                  </button>
+                ))}
+                <Link
+                  href="/onboarding"
+                  onClick={() => setOrgMenuOpen(false)}
+                  className="mt-1 flex w-full items-center gap-1.5 rounded-[8px] border-t border-[#eef2fa] px-2.5 py-2 text-[12px] font-medium text-[#4d48d2] hover:bg-[#f2f5fc]"
+                >
+                  <Plus className="size-3.5" />
+                  Create new organisation
+                </Link>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex-1" />
+
+          {/* Global search + quick jump */}
+          <div ref={searchBoxRef} className="relative hidden sm:block">
+            <form
+              onSubmit={onSearchSubmit}
+              className="flex h-[36px] w-[250px] items-center gap-[8px] rounded-[8px] border border-[#dde4f0] bg-white/65 px-[12px]"
+            >
+              <Search className="size-[15px] shrink-0 text-[#526079]" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder="Search anything…"
+                className="w-full bg-transparent text-[12px] text-[#18223a] placeholder:text-[#526079] focus:outline-none"
+              />
+              <span className="shrink-0 text-[11px] font-semibold text-[#526079]">⌘ K</span>
+            </form>
+
+            {searchOpen ? (
+              <div className="absolute right-0 top-11 z-30 w-64 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+                <p className="px-2.5 py-1 text-[10px] font-bold tracking-wider text-[#526079] uppercase">
+                  Quick jump
+                </p>
+                {filteredQuickJump.map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setSearchOpen(false)}
+                    className="flex rounded-[8px] px-2.5 py-1.5 text-[12px] text-[#18223a] hover:bg-[#f2f5fc]"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+                {searchQuery.trim() ? (
+                  <button
+                    type="button"
+                    onClick={onSearchSubmit}
+                    className="mt-1 flex w-full items-center gap-1.5 rounded-[8px] border-t border-[#eef2fa] px-2.5 py-2 text-left text-[12px] font-semibold text-[#4d48d2] hover:bg-[#f2f5fc]"
+                  >
+                    <Search className="size-3.5" />
+                    Search candidates for “{searchQuery.trim()}”
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Notification bell */}
+          <Link
+            href="/settings/audit-logs"
+            aria-label="Notifications and audit logs"
+            className="flex h-[36px] w-[38px] shrink-0 items-center justify-center rounded-[9px] border border-[#dde4f0] bg-white/90 text-[#18223a] transition-colors hover:bg-white"
+          >
+            <Bell className="size-[15px]" />
+          </Link>
+
+          {/* Profile menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setProfileMenuOpen((prev) => !prev);
+                setOrgMenuOpen(false);
+                setSearchOpen(false);
+              }}
+              className="flex items-center gap-[8px] rounded-[9px] px-1.5 py-1 transition-colors hover:bg-white/70"
+            >
+              <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] bg-[#eeedff] text-[#4d48d2]">
+                <Users className="size-[15px]" />
+              </span>
+              <span className="hidden max-w-[140px] truncate text-[12px] font-semibold text-[#18223a] sm:inline">
+                {currentUser.name}
+              </span>
+              <ChevronDown className="hidden size-[13px] text-[#526079] sm:inline" />
+            </button>
+
+            {profileMenuOpen ? (
+              <div className="absolute right-0 top-11 z-30 w-52 rounded-[12px] border border-[#dde4f0] bg-white p-1.5 shadow-lg">
+                <div className="border-b border-[#eef2fa] px-2.5 py-2">
+                  <p className="truncate text-[12px] font-semibold text-[#18223a]">
+                    {currentUser.name}
+                  </p>
+                  {currentUser.email ? (
+                    <p className="truncate text-[11px] text-[#526079]">{currentUser.email}</p>
+                  ) : null}
+                </div>
+                <Link
+                  href="/screening"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="mt-1 flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-[12px] text-[#18223a] hover:bg-[#f2f5fc]"
+                >
+                  <Sparkles className="size-3.5 text-[#526079]" />
+                  AI Resume Screening
+                </Link>
+                <Link
+                  href="/settings/security"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-[12px] text-[#18223a] hover:bg-[#f2f5fc]"
+                >
+                  <ShieldCheck className="size-3.5 text-[#526079]" />
+                  Security & MFA
+                </Link>
+                <Link
+                  href="/settings/audit-logs"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-[12px] text-[#18223a] hover:bg-[#f2f5fc]"
+                >
+                  <ScrollText className="size-3.5 text-[#526079]" />
+                  Audit logs
+                </Link>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="mt-1 flex w-full items-center gap-2 rounded-[8px] border-t border-[#eef2fa] px-2.5 py-2 text-left text-[12px] text-[#dc2626] hover:bg-red-50"
+                >
+                  <LogOut className="size-3.5" />
+                  Sign out
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </header>
+
         {mfaRequired && !twoFactorEnabled && pathname !== "/settings/security" ? (
           <div className="border-b border-amber-200 bg-amber-50/90 px-6 py-2.5 text-sm text-amber-950">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
                 Multi-factor authentication (MFA) is required for your role before managing
                 workspace data.
@@ -211,7 +440,7 @@ export default function DashboardLayout({ children }) {
           </div>
         ) : null}
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">{children}</main>
+        <main className="w-full flex-1 p-5 md:p-[28px]">{children}</main>
       </div>
     </div>
   );

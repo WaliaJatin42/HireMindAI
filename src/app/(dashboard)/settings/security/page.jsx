@@ -1,6 +1,10 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Check, Copy, LogOut, ShieldCheck } from "lucide-react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import QRCode from "qrcode";
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Badge } from "@/components/ui/badge";
@@ -12,9 +16,13 @@ import { mfaEnableSchema, totpCodeSchema } from "@/features/auth/schemas/auth-sc
 import { authClient } from "@/lib/auth-client";
 
 export default function SecuritySettingsPage() {
+  const router = useRouter();
   const [sessions, setSessions] = useState([]);
   const [mfaSetup, setMfaSetup] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState("");
   const [backupCodes, setBackupCodes] = useState([]);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedCode, setCopiedCode] = useState("");
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -70,9 +78,34 @@ export default function SecuritySettingsPage() {
     };
   }, []);
 
+  // Generate QR code locally in the browser so the otpauth URI/secret never leaves the device.
+  useEffect(() => {
+    let active = true;
+    if (!mfaSetup?.totpURI) {
+      return;
+    }
+    async function generateQr() {
+      try {
+        const dataUrl = await QRCode.toDataURL(mfaSetup.totpURI, {
+          width: 220,
+          margin: 2,
+          color: { dark: "#18223a", light: "#ffffff" },
+        });
+        if (active) setQrDataUrl(dataUrl);
+      } catch {
+        if (active) setErrorMessage("Could not render QR code. Please try again.");
+      }
+    }
+    generateQr();
+    return () => {
+      active = false;
+    };
+  }, [mfaSetup]);
+
   async function onStartMfa(values) {
     setErrorMessage("");
     setSuccessMessage("");
+    setQrDataUrl("");
     const result = await authClient.twoFactor.enable({
       password: values.password,
       issuer: "HireMind AI",
@@ -97,9 +130,31 @@ export default function SecuritySettingsPage() {
       return;
     }
     setMfaSetup(null);
+    setQrDataUrl("");
     verifyForm.reset();
-    setSuccessMessage("MFA is now enabled on your account.");
+    setSuccessMessage(
+      "MFA is now active! Your current session stays signed in — the next time you log in, HireMind will ask for your 6-digit authenticator code.",
+    );
     await loadData();
+  }
+
+  async function onCopyAllBackupCodes() {
+    if (backupCodes.length === 0) return;
+    await navigator.clipboard.writeText(backupCodes.join("\n"));
+    setCopiedAll(true);
+    setTimeout(() => setCopiedAll(false), 2500);
+  }
+
+  async function onCopySingleCode(code) {
+    await navigator.clipboard.writeText(code);
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(""), 1800);
+  }
+
+  async function onSignOutAndTestMfa() {
+    await authClient.signOut();
+    router.push("/sign-in");
+    router.refresh();
   }
 
   async function onRevokeSession(sessionId) {
@@ -115,11 +170,16 @@ export default function SecuritySettingsPage() {
 
   return (
     <div className="space-y-6">
-      <Card>
+      <Card className="hm-kpi-card rounded-[16px]">
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
-            <CardTitle>Multi-factor authentication (MFA)</CardTitle>
-            <Badge variant={twoFactorEnabled ? "secondary" : mfaRequired ? "destructive" : "outline"}>
+            <CardTitle className="flex items-center gap-2 text-[#18223a]">
+              <ShieldCheck className="size-5 text-[#4d48d2]" />
+              Multi-factor authentication (MFA)
+            </CardTitle>
+            <Badge
+              variant={twoFactorEnabled ? "secondary" : mfaRequired ? "destructive" : "outline"}
+            >
               {twoFactorEnabled ? "Enabled" : mfaRequired ? "Required" : "Optional"}
             </Badge>
           </div>
@@ -128,9 +188,25 @@ export default function SecuritySettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {errorMessage ? <p className="text-destructive text-sm">{errorMessage}</p> : null}
+          {errorMessage ? (
+            <p className="rounded-[9px] bg-red-50 px-3 py-2 text-sm text-[#dc2626]">
+              {errorMessage}
+            </p>
+          ) : null}
           {successMessage ? (
-            <p className="text-sm text-emerald-700 dark:text-emerald-400">{successMessage}</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-[#dff5eb] px-4 py-3 text-sm text-[#14533c]">
+              <span>{successMessage}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onSignOutAndTestMfa}
+                className="border-[#17634e]/30 bg-white text-[#14533c] hover:bg-white/90"
+              >
+                <LogOut className="mr-1.5 size-3.5" />
+                Sign out & test 2FA login
+              </Button>
+            </div>
           ) : null}
 
           {!twoFactorEnabled && !mfaSetup ? (
@@ -143,33 +219,109 @@ export default function SecuritySettingsPage() {
             </form>
           ) : null}
 
+          {twoFactorEnabled && !mfaSetup && !successMessage ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-[#f2f5fc] px-4 py-3 text-sm text-[#526079]">
+              <span>
+                Two-factor authentication is active. Signing out and logging back in will prompt
+                for your 6-digit authenticator code.
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={onSignOutAndTestMfa}>
+                <LogOut className="mr-1.5 size-3.5" />
+                Sign out & test 2FA
+              </Button>
+            </div>
+          ) : null}
+
           {mfaSetup ? (
-            <div className="space-y-4 rounded-md border p-4">
-              <p className="text-sm font-medium">Add this account to your authenticator app</p>
-              <div className="space-y-1">
-                <Label>OTP Auth URI</Label>
-                <Input readOnly value={mfaSetup.totpURI ?? ""} className="font-mono text-xs" />
+            <div className="flex flex-col gap-5 rounded-[14px] border border-[#dde4f0] bg-white/85 p-5 sm:flex-row sm:items-center">
+              <div className="flex shrink-0 flex-col items-center gap-2 rounded-[12px] border border-[#dde4f0] bg-white p-3 shadow-xs">
+                {qrDataUrl ? (
+                  <Image
+                    src={qrDataUrl}
+                    alt="Scan this QR code with your authenticator app"
+                    width={220}
+                    height={220}
+                    unoptimized
+                    className="rounded-md"
+                  />
+                ) : (
+                  <div className="flex size-[220px] items-center justify-center text-xs text-[#526079]">
+                    Generating QR code…
+                  </div>
+                )}
               </div>
-              <form onSubmit={verifyForm.handleSubmit(onVerifyMfa)} className="flex gap-2">
-                <Input
-                  inputMode="numeric"
-                  placeholder="6-digit code"
-                  className="max-w-44"
-                  {...verifyForm.register("code")}
-                />
-                <Button type="submit">Verify & activate</Button>
-              </form>
+
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-[#18223a]">
+                  1. Scan with your authenticator app
+                </p>
+                <p className="text-xs leading-relaxed text-[#526079]">
+                  Open Google Authenticator, Authy, Microsoft Authenticator, or 1Password and scan
+                  the QR code.
+                </p>
+                <p className="pt-1 text-sm font-semibold text-[#18223a]">
+                  2. Enter the 6-digit verification code
+                </p>
+                <form
+                  onSubmit={verifyForm.handleSubmit(onVerifyMfa)}
+                  className="flex flex-wrap gap-2"
+                >
+                  <Input
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="000000"
+                    className="max-w-44 font-mono tracking-widest"
+                    {...verifyForm.register("code")}
+                  />
+                  <Button type="submit">Verify & activate</Button>
+                </form>
+              </div>
             </div>
           ) : null}
 
           {backupCodes.length > 0 ? (
-            <div className="space-y-2 rounded-md border p-4">
-              <p className="text-sm font-medium">Save your backup codes somewhere safe</p>
+            <div className="space-y-3 rounded-[14px] border border-[#dde4f0] bg-white/85 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-[#18223a]">Recovery codes</p>
+                  <p className="text-xs text-[#526079]">
+                    Save these somewhere safe. Each code can be used once if you lose your device.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={onCopyAllBackupCodes}
+                  className="gap-1.5"
+                >
+                  {copiedAll ? (
+                    <>
+                      <Check className="size-3.5 text-[#17634e]" />
+                      Copied all!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      Copy all codes
+                    </>
+                  )}
+                </Button>
+              </div>
               <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-5">
                 {backupCodes.map((code) => (
-                  <code key={code} className="bg-muted rounded px-2 py-1 text-center">
-                    {code}
-                  </code>
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => onCopySingleCode(code)}
+                    title="Click to copy code"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#dde4f0] bg-[#f2f5fc] px-2 py-1.5 text-[#18223a] transition-colors hover:bg-[#eeedff]"
+                  >
+                    <span>{code}</span>
+                    {copiedCode === code ? (
+                      <Check className="size-3 text-[#17634e]" />
+                    ) : null}
+                  </button>
                 ))}
               </div>
             </div>
@@ -177,9 +329,9 @@ export default function SecuritySettingsPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="hm-kpi-card rounded-[16px]">
         <CardHeader>
-          <CardTitle>Active sessions</CardTitle>
+          <CardTitle className="text-[#18223a]">Active sessions</CardTitle>
           <CardDescription>Review and revoke signed-in devices for your account.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">

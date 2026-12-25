@@ -34,8 +34,25 @@ export default function BillingPage() {
   }, []);
 
   useEffect(() => {
-    loadBilling();
-  }, [loadBilling]);
+    let active = true;
+    async function init() {
+      const res = await fetch("/api/billing/status");
+      const json = await res.json();
+      if (!active) return;
+      if (!res.ok) {
+        setErrorMessage(json.error?.message || "Could not load billing status.");
+        setLoading(false);
+        return;
+      }
+      setData(json.data);
+      setInterval(json.data.subscription?.interval || "MONTHLY");
+      setLoading(false);
+    }
+    init();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function onSelectPlan(planCode) {
     setUpdatingCode(planCode);

@@ -28,6 +28,11 @@ export async function GET(request) {
         activeOrganizationId: actor.organizationId,
         mfaRequired: actor.mfaRequired,
         twoFactorEnabled: actor.twoFactorEnabled,
+        currentUser: {
+          id: actor.userId,
+          name: actor.user?.name || actor.user?.email || "Account",
+          email: actor.user?.email || "",
+        },
       },
       200,
       requestId,
