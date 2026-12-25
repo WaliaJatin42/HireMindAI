@@ -42,6 +42,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# local private uploads (dev fallback when S3/R2 is unconfigured)
+/.storage-private/
+
 # cache
 .cache
 .eslintcache

@@ -13,6 +13,8 @@ export const serverEnvSchema = z.object({
 
   BETTER_AUTH_SECRET: emptyToUndefined(z.string().min(16)),
   BETTER_AUTH_URL: emptyToUndefined(z.string().url()),
+  GOOGLE_CLIENT_ID: emptyToUndefined(z.string().min(1)),
+  GOOGLE_CLIENT_SECRET: emptyToUndefined(z.string().min(1)),
 
   STORAGE_BUCKET: emptyToUndefined(z.string().min(1)),
   STORAGE_REGION: z.string().default("auto"),

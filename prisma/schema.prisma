@@ -1,42 +1,151 @@
 generator client {
-  provider        = "prisma-client-js"
-  previewFeatures = ["postgresqlExtensions"]
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider   = "postgresql"
-  url        = env("DATABASE_URL")
-  extensions = [vector]
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Note: pgvector extension is enabled via docker/postgres/init.sql.
+// Re-enable `previewFeatures = ["postgresqlExtensions"]` and `extensions = [vector]`
+// in a migration once pgvector is installed on the target PostgreSQL server.
+
+// -----------------------------------------------------------------------------
+// Platform & Organization Role Enums (defined in code in src/lib/permissions.js)
+// PlatformRole stays strictly separate from company membership roles.
+// -----------------------------------------------------------------------------
+enum PlatformRole {
+  USER
+  CANDIDATE
+  SUPER_ADMIN
+}
+
+enum OrgRole {
+  OWNER
+  HR_ADMIN
+  RECRUITER
+  HIRING_MANAGER
+  INTERVIEWER
+}
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+}
+
+enum WorkMode {
+  ONSITE
+  HYBRID
+  REMOTE
+}
+
+enum RequirementType {
+  REQUIRED
+  PREFERRED
+}
+
+enum ApplicationStage {
+  APPLIED
+  UNDER_REVIEW
+  SHORTLISTED
+  INTERVIEW
+  OFFER
+  HIRED
+  REJECTED
+  WITHDRAWN
+}
+
+enum CandidateSourceType {
+  CAREER_PAGE
+  MANUAL
+  BULK_UPLOAD
+  REFERRAL
+  LINKEDIN
+  AGENCY
+  OTHER
+}
+
+enum DocumentKind {
+  RESUME
+  COVER_LETTER
+  PORTFOLIO
+  CERTIFICATE
+  OTHER
+}
+
+enum ScanStatus {
+  CLEAN
+  QUARANTINED
+  PENDING
+}
+
+enum ConsentType {
+  DATA_PROCESSING
+  TALENT_POOL
+  MARKETING
 }
 
 // -----------------------------------------------------------------------------
 // Better Auth v1.x core models (prismaAdapter in src/lib/auth.js)
 // -----------------------------------------------------------------------------
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean
-  image         String?
-  createdAt     DateTime
-  updatedAt     DateTime
-  sessions      Session[]
-  accounts      Account[]
+  id               String       @id
+  name             String
+  email            String       @unique
+  emailVerified    Boolean      @default(false)
+  image            String?
+  platformRole     PlatformRole @default(USER)
+  twoFactorEnabled Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  sessions            Session[]
+  accounts            Account[]
+  twoFactors          TwoFactor[]
+  memberships         Membership[]
+  sentInvitations     Invitation[] @relation("InvitationSender")
+  acceptedInvitations Invitation[] @relation("InvitationAcceptor")
+  auditLogs           AuditLog[]   @relation("AuditActor")
+  createdJobs         Job[]        @relation("JobCreator")
+  reviewedAiJobs      Job[]        @relation("JobAiReviewer")
+  jobVersions          JobVersion[]              @relation("JobVersionAuthor")
+  aiUsageLogs          AiUsageLog[]              @relation("AiUsageUser")
+  uploadedResumes      Resume[]                  @relation("ResumeUploader")
+  uploadedDocuments    CandidateDocument[]       @relation("DocumentUploader")
+  stageChanges         ApplicationStageHistory[] @relation("StageChangedBy")
+  applicationNotes     ApplicationNote[]         @relation("ApplicationNoteAuthor")
+  assignedApplications ApplicationAssignment[]   @relation("ApplicationAssignee")
+  createdAssignments   ApplicationAssignment[]   @relation("ApplicationAssigner")
+  savedCandidates      SavedCandidate[]          @relation("CandidateSaver")
 
   @@map("user")
 }
 
 model Session {
-  id        String   @id
-  expiresAt DateTime
-  token     String   @unique
-  createdAt DateTime
-  updatedAt DateTime
-  ipAddress String?
-  userAgent String?
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                   String        @id
+  expiresAt            DateTime
+  token                String        @unique
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  ipAddress            String?
+  userAgent            String?
+  userId               String
+  user                 User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeOrganizationId String?
+  activeOrganization   Organization? @relation(fields: [activeOrganizationId], references: [id], onDelete: SetNull)
 
+  @@index([userId])
+  @@index([activeOrganizationId])
   @@map("session")
 }
 
@@ -53,9 +162,10 @@ model Account {
   refreshTokenExpiresAt DateTime?
   scope                 String?
   password              String?
-  createdAt             DateTime
-  updatedAt             DateTime
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
+  @@index([userId])
   @@map("account")
 }
 
@@ -64,16 +174,589 @@ model Verification {
   identifier String
   value      String
   expiresAt  DateTime
-  createdAt  DateTime?
-  updatedAt  DateTime?
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
 
+  @@index([identifier])
   @@map("verification")
+}
+
+model TwoFactor {
+  id                      String    @id
+  secret                  String
+  backupCodes             String
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0)
+  lockedUntil             DateTime?
+
+  @@index([secret])
+  @@index([userId])
+  @@map("twoFactor")
+}
+
+// -----------------------------------------------------------------------------
+// Module A: Multi-tenant Organizations, Memberships, Invitations, Audit Logs
+// -----------------------------------------------------------------------------
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  domain    String?
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships    Membership[]
+  invitations    Invitation[]
+  auditLogs      AuditLog[]
+  activeSessions Session[]
+  departments    Department[]
+  jobs           Job[]
+  jobVersions    JobVersion[]
+  aiUsageLogs    AiUsageLog[]
+  candidates     Candidate[]
+  tags           Tag[]
+  sources        CandidateSource[]
+  applications   Application[]
+  consentRecords ConsentRecord[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrgRole
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@index([organizationId, role])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           OrgRole
+  tokenHash      String       @unique
+  invitedById    String
+  invitedBy      User         @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  acceptedById   String?
+  acceptedBy     User?        @relation("InvitationAcceptor", fields: [acceptedById], references: [id], onDelete: SetNull)
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([email])
+  @@map("invitations")
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorUserId    String?
+  actor          User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  action         String
+  targetType     String
+  targetId       String?
+  metadata       Json          @default("{}")
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime      @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
+}
+
+// -----------------------------------------------------------------------------
+// Module C: Job Management, Normalized Skills & Shared AI Logging
+// -----------------------------------------------------------------------------
+model Department {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  jobs Job[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@map("departments")
+}
+
+model Skill {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  category  String?
+  createdAt DateTime @default(now())
+
+  requirements    JobRequirement[]
+  candidateSkills CandidateSkill[]
+
+  @@map("skills")
+}
+
+model Job {
+  id                 String         @id @default(cuid())
+  organizationId     String
+  organization       Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  departmentId       String?
+  department         Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  createdById        String?
+  createdBy          User?          @relation("JobCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  title              String
+  slug               String
+  employmentType     EmploymentType @default(FULL_TIME)
+  experienceMinYears Int?
+  experienceMaxYears Int?
+  salaryMin          Int?
+  salaryMax          Int?
+  salaryCurrency     String         @default("USD")
+  description        String
+  responsibilities   String[]       @default([])
+  education          String?
+  interviewTopics    String[]       @default([])
+  openings           Int            @default(1)
+  deadline           DateTime?
+  status             JobStatus      @default(DRAFT)
+  currentVersion     Int            @default(1)
+  aiGenerated        Boolean        @default(false)
+  aiReviewedAt       DateTime?
+  aiReviewedById     String?
+  aiReviewedBy       User?          @relation("JobAiReviewer", fields: [aiReviewedById], references: [id], onDelete: SetNull)
+  publishedAt        DateTime?
+  closedAt           DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  requirements JobRequirement[]
+  locations    JobLocation[]
+  versions     JobVersion[]
+  applications Application[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status])
+  @@index([organizationId, departmentId])
+  @@map("jobs")
+}
+
+model JobRequirement {
+  id             String          @id @default(cuid())
+  organizationId String
+  jobId          String
+  job            Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  skillId        String
+  skill          Skill           @relation(fields: [skillId], references: [id], onDelete: Restrict)
+  type           RequirementType
+  createdAt      DateTime        @default(now())
+
+  @@unique([jobId, skillId])
+  @@index([organizationId, jobId])
+  @@map("job_requirements")
+}
+
+model JobLocation {
+  id             String   @id @default(cuid())
+  organizationId String
+  jobId          String
+  job            Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  label          String
+  city           String?
+  country        String?
+  workMode       WorkMode @default(ONSITE)
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, jobId])
+  @@map("job_locations")
+}
+
+model JobVersion {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  jobId          String
+  job            Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  version        Int
+  status         JobStatus
+  snapshot       Json
+  changeNote     String?
+  createdById    String?
+  createdBy      User?        @relation("JobVersionAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now())
+
+  @@unique([jobId, version])
+  @@index([organizationId, jobId])
+  @@map("job_versions")
+}
+
+model AiPromptVersion {
+  id           String   @id @default(cuid())
+  key          String
+  version      Int
+  model        String
+  systemPrompt String
+  userTemplate String
+  isActive     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  usageLogs AiUsageLog[]
+
+  @@unique([key, version])
+  @@index([key, isActive])
+  @@map("ai_prompt_versions")
+}
+
+model AiUsageLog {
+  id               String           @id @default(cuid())
+  organizationId   String
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId           String?
+  user             User?            @relation("AiUsageUser", fields: [userId], references: [id], onDelete: SetNull)
+  promptKey        String
+  promptVersionId  String?
+  promptVersion    AiPromptVersion? @relation(fields: [promptVersionId], references: [id], onDelete: SetNull)
+  model            String
+  status           String
+  promptTokens     Int              @default(0)
+  completionTokens Int              @default(0)
+  totalTokens      Int              @default(0)
+  estimatedCostUsd Float            @default(0)
+  latencyMs        Int              @default(0)
+  errorMessage     String?
+  createdAt        DateTime         @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, userId, createdAt])
+  @@map("ai_usage_logs")
+}
+
+// -----------------------------------------------------------------------------
+// Module D: Candidates, Applications, Consent & Privacy
+// -----------------------------------------------------------------------------
+model CandidateSource {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           CandidateSourceType
+  name           String
+  detail         String?
+  createdAt      DateTime            @default(now())
+
+  candidates   Candidate[]
+  applications Application[]
+
+  @@unique([organizationId, type, name])
+  @@index([organizationId])
+  @@map("candidate_sources")
+}
+
+model Candidate {
+  id                   String           @id @default(cuid())
+  organizationId       String
+  organization         Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fullName             String
+  email                String
+  phone                String?
+  phoneNormalized      String?
+  location             String?
+  totalExperienceYears Float?
+  sourceId             String?
+  source               CandidateSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  retentionExpiresAt   DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  profile      CandidateProfile?
+  skills       CandidateSkill[]
+  educations   CandidateEducation[]
+  experiences  CandidateExperience[]
+  resumes      Resume[]
+  documents    CandidateDocument[]
+  tags         CandidateTag[]
+  applications Application[]
+  savedBy      SavedCandidate[]
+  consents     ConsentRecord[]
+
+  @@index([organizationId, email])
+  @@index([organizationId, phoneNormalized])
+  @@index([organizationId, createdAt])
+  @@map("candidates")
+}
+
+model CandidateProfile {
+  id             String    @id @default(cuid())
+  organizationId String
+  candidateId    String    @unique
+  candidate      Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  headline       String?
+  summary        String?
+  portfolioUrl   String?
+  githubUrl      String?
+  linkedinUrl    String?
+  websiteUrl     String?
+  extractedText  String?
+  embeddingRef   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId])
+  @@map("candidate_profiles")
+}
+
+model CandidateSkill {
+  id              String    @id @default(cuid())
+  organizationId  String
+  candidateId     String
+  candidate       Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  skillId         String
+  skill           Skill     @relation(fields: [skillId], references: [id], onDelete: Restrict)
+  yearsExperience Float?
+  createdAt       DateTime  @default(now())
+
+  @@unique([candidateId, skillId])
+  @@index([organizationId, skillId])
+  @@map("candidate_skills")
+}
+
+model CandidateEducation {
+  id             String    @id @default(cuid())
+  organizationId String
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  institution    String
+  degree         String?
+  fieldOfStudy   String?
+  startYear      Int?
+  endYear        Int?
+  grade          String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId, candidateId])
+  @@map("candidate_educations")
+}
+
+model CandidateExperience {
+  id             String    @id @default(cuid())
+  organizationId String
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  company        String
+  title          String
+  location       String?
+  startDate      DateTime?
+  endDate        DateTime?
+  isCurrent      Boolean   @default(false)
+  description    String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId, candidateId])
+  @@map("candidate_experiences")
+}
+
+model Resume {
+  id               String     @id @default(cuid())
+  organizationId   String
+  candidateId      String
+  candidate        Candidate  @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  storageKey       String
+  storageProvider  String     @default("s3")
+  originalFileName String
+  mimeType         String
+  sizeBytes        Int
+  checksumSha256   String
+  scanStatus       ScanStatus @default(CLEAN)
+  scanDetail       String?
+  extractedText    String?
+  isPrimary        Boolean    @default(true)
+  uploadedById     String?
+  uploadedBy       User?      @relation("ResumeUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime   @default(now())
+
+  @@index([organizationId, candidateId])
+  @@index([checksumSha256])
+  @@map("resumes")
+}
+
+model CandidateDocument {
+  id               String       @id @default(cuid())
+  organizationId   String
+  candidateId      String
+  candidate        Candidate    @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  kind             DocumentKind @default(OTHER)
+  storageKey       String
+  storageProvider  String       @default("s3")
+  originalFileName String
+  mimeType         String
+  sizeBytes        Int
+  checksumSha256   String
+  scanStatus       ScanStatus   @default(CLEAN)
+  uploadedById     String?
+  uploadedBy       User?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime     @default(now())
+
+  @@index([organizationId, candidateId])
+  @@map("candidate_documents")
+}
+
+model Tag {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String
+  color          String?
+  createdAt      DateTime     @default(now())
+
+  candidates CandidateTag[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@map("tags")
+}
+
+model CandidateTag {
+  id             String    @id @default(cuid())
+  organizationId String
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  tagId          String
+  tag            Tag       @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+
+  @@unique([candidateId, tagId])
+  @@index([organizationId, tagId])
+  @@map("candidate_tags")
+}
+
+model Application {
+  id                String           @id @default(cuid())
+  organizationId    String
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  candidateId       String
+  candidate         Candidate        @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId             String
+  job               Job              @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  stage             ApplicationStage @default(APPLIED)
+  sourceId          String?
+  source            CandidateSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  coverNote         String?
+  trackingTokenHash String           @unique
+  appliedAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  stageHistory ApplicationStageHistory[]
+  notes        ApplicationNote[]
+  assignments  ApplicationAssignment[]
+
+  @@unique([candidateId, jobId])
+  @@index([organizationId, jobId, stage])
+  @@index([organizationId, stage])
+  @@map("applications")
+}
+
+model ApplicationStageHistory {
+  id             String            @id @default(cuid())
+  organizationId String
+  applicationId  String
+  application    Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStage      ApplicationStage?
+  toStage        ApplicationStage
+  reason         String?
+  changedById    String?
+  changedBy      User?             @relation("StageChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+  changedAt      DateTime          @default(now())
+
+  @@index([organizationId, applicationId])
+  @@map("application_stage_history")
+}
+
+model ApplicationNote {
+  id             String      @id @default(cuid())
+  organizationId String
+  applicationId  String
+  application    Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  authorId       String?
+  author         User?       @relation("ApplicationNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  body           String
+  isInternal     Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([organizationId, applicationId])
+  @@map("application_notes")
+}
+
+model ApplicationAssignment {
+  id             String      @id @default(cuid())
+  organizationId String
+  applicationId  String
+  application    Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User        @relation("ApplicationAssignee", fields: [userId], references: [id], onDelete: Cascade)
+  assignedRole   OrgRole
+  assignedById   String?
+  assignedBy     User?       @relation("ApplicationAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime    @default(now())
+
+  @@unique([applicationId, userId])
+  @@index([organizationId, userId])
+  @@map("application_assignments")
+}
+
+model SavedCandidate {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  user           User      @relation("CandidateSaver", fields: [userId], references: [id], onDelete: Cascade)
+  candidateId    String
+  candidate      Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  note           String?
+  createdAt      DateTime  @default(now())
+
+  @@unique([userId, candidateId])
+  @@index([organizationId, userId])
+  @@map("saved_candidates")
+}
+
+model ConsentRecord {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  candidateId    String
+  candidate      Candidate    @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  type           ConsentType  @default(DATA_PROCESSING)
+  granted        Boolean      @default(true)
+  noticeVersion  String
+  noticeText     String
+  ipAddress      String?
+  userAgent      String?
+  retentionUntil DateTime
+  grantedAt      DateTime     @default(now())
+  revokedAt      DateTime?
+
+  @@index([organizationId, candidateId])
+  @@map("consent_records")
 }
 
 // -----------------------------------------------------------------------------
 // Starter domain model placeholder.
-// Extend with organizations, jobs, candidates, and pgvector embeddings
-// (e.g. Unsupported("vector(1536)")) in Week 2+.
 // -----------------------------------------------------------------------------
 model SystemHealthCheck {
   id        String   @id @default(cuid())
