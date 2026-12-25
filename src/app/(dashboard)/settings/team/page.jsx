@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const ROLE_OPTIONS = [
   { value: "OWNER", label: "Owner" },
@@ -490,7 +491,7 @@ export default function TeamSettingsPage() {
           </div>
 
           {loading ? (
-            <p className="py-8 text-center text-[13px] text-[#526079]">Loading team…</p>
+            <PageLoader label="Loading team…" />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left">

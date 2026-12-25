@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { JobForm } from "@/features/jobs/components/job-form";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function JobDetailPage() {
   const { id } = useParams();
@@ -37,7 +38,7 @@ export default function JobDetailPage() {
   }, [id]);
 
   if (loading) {
-    return <p className="text-muted-foreground text-sm">Loading job...</p>;
+    return <PageLoader label="Loading job…" />;
   }
 
   if (errorMessage || !job) {

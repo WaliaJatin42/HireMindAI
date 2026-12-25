@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const TIMEZONES = ["UTC", "Asia/Kolkata", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin"];
 
@@ -268,7 +269,7 @@ export default function InterviewsPage() {
   }, {});
 
   if (loading) {
-    return <p className="text-muted-foreground text-sm">Loading interviews...</p>;
+    return <PageLoader label="Loading interviews…" />;
   }
 
   return (

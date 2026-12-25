@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const STATUS_TABS = ["ALL", "DRAFT", "PUBLISHED", "CLOSED"];
 
@@ -90,7 +91,7 @@ export default function JobsPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="text-muted-foreground text-sm">Loading jobs...</p>
+            <PageLoader label="Loading jobs…" />
           ) : errorMessage ? (
             <p className="text-destructive text-sm">{errorMessage}</p>
           ) : jobs.length === 0 ? (

@@ -3,6 +3,7 @@
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const COMPANY_SIZES = [
   "1–10 employees",
@@ -158,7 +159,7 @@ export default function OrganizationSettingsPage() {
       </div>
 
       {loading ? (
-        <p className="text-[13px] text-[#526079]">Loading organisation settings…</p>
+        <PageLoader label="Loading organisation settings…" />
       ) : activeTab === "general" ? (
         <div className="flex flex-col items-start gap-[16px] lg:flex-row">
           {/* Left card: Organisation profile */}

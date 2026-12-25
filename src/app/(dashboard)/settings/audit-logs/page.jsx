@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function AuditLogsPage() {
   const [logs, setLogs] = useState([]);
@@ -40,7 +41,7 @@ export default function AuditLogsPage() {
       </CardHeader>
       <CardContent>
         {loading ? (
-          <p className="text-muted-foreground text-sm">Loading audit logs...</p>
+          <PageLoader label="Loading audit logs…" />
         ) : errorMessage ? (
           <p className="text-destructive text-sm">{errorMessage}</p>
         ) : logs.length === 0 ? (

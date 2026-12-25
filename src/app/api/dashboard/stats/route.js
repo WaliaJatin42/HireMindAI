@@ -1,4 +1,4 @@
-import { apiError, apiSuccess, getRequestId } from "@/lib/api-response";
+import { apiError, apiSuccess, AppError, getRequestId } from "@/lib/api-response";
 import { requirePermission } from "@/lib/auth-context";
 import { db } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -71,6 +71,43 @@ export async function GET(request) {
     const priorStart = days ? new Date(now.getTime() - days * 2 * 24 * 60 * 60 * 1000) : null;
     const next7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
+    const hasCoreDelegates =
+      typeof db.job?.count === "function" &&
+      typeof db.candidate?.count === "function" &&
+      typeof db.application?.groupBy === "function";
+
+    if (!hasCoreDelegates) {
+      throw new AppError(
+        "PRISMA_CLIENT_STALE",
+        "Prisma client in the running server is outdated. Stop npm run dev, run `npm run db:generate`, then start `npm run dev` again.",
+        503,
+      );
+    }
+
+    const hasInterviewDelegate = typeof db.interview?.count === "function";
+    const safeUpcomingInterviews = hasInterviewDelegate
+      ? db.interview
+          .count({
+            where: {
+              organizationId,
+              status: { in: ["SCHEDULED", "RESCHEDULED"] },
+              scheduledStart: { gte: now, lte: next7Days },
+            },
+          })
+          .catch(() => 0)
+      : Promise.resolve(0);
+    const safeInterviewsNeedingFeedback = hasInterviewDelegate
+      ? db.interview
+          .count({
+            where: {
+              organizationId,
+              status: "COMPLETED",
+              feedbacks: { none: {} },
+            },
+          })
+          .catch(() => 0)
+      : Promise.resolve(0);
+
     const [
       totalJobs,
       publishedJobsCount,
@@ -120,20 +157,8 @@ export async function GET(request) {
         take: 6,
         include: { actor: { select: { name: true, email: true } } },
       }),
-      db.interview.count({
-        where: {
-          organizationId,
-          status: { in: ["SCHEDULED", "RESCHEDULED"] },
-          scheduledStart: { gte: now, lte: next7Days },
-        },
-      }),
-      db.interview.count({
-        where: {
-          organizationId,
-          status: "COMPLETED",
-          feedbacks: { none: {} },
-        },
-      }),
+      safeUpcomingInterviews,
+      safeInterviewsNeedingFeedback,
       db.application.count({
         where: {
           organizationId,

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const PIPELINE_STAGES = [
   { key: "APPLIED", label: "Applied" },
@@ -121,7 +122,7 @@ export default function PipelinePage() {
       {errorMessage ? <p className="text-destructive text-sm">{errorMessage}</p> : null}
 
       {loading ? (
-        <p className="text-muted-foreground text-sm">Loading pipeline...</p>
+        <PageLoader label="Loading pipeline…" />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {PIPELINE_STAGES.map((stage) => {

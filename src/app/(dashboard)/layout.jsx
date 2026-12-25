@@ -76,12 +76,14 @@ export default function DashboardLayout({ children }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Load organizations & user profile ONCE for the persistent sidebar/top bar shell.
+  // Never re-fetch on pathname changes so switching tabs only updates the main page area.
   useEffect(() => {
     let active = true;
     async function loadOrgs() {
       const response = await fetch("/api/organizations");
       if (response.status === 401) {
-        router.push(`/sign-in?next=${encodeURIComponent(pathname)}`);
+        router.push("/sign-in");
         return;
       }
       if (!response.ok) return;
@@ -99,7 +101,7 @@ export default function DashboardLayout({ children }) {
     return () => {
       active = false;
     };
-  }, [pathname, router]);
+  }, [router]);
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -440,7 +442,7 @@ export default function DashboardLayout({ children }) {
           </div>
         ) : null}
 
-        <main className="w-full flex-1 p-5 md:p-[28px]">{children}</main>
+        <main className="flex w-full flex-1 flex-col p-5 md:p-[28px]">{children}</main>
       </div>
     </div>
   );

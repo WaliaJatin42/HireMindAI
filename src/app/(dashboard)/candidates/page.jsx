@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function CandidatesPage() {
   const [candidates, setCandidates] = useState([]);
@@ -218,7 +219,7 @@ export default function CandidatesPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="text-muted-foreground text-sm">Loading candidates...</p>
+            <PageLoader label="Loading candidates…" />
           ) : errorMessage ? (
             <p className="text-destructive text-sm">{errorMessage}</p>
           ) : candidates.length === 0 ? (

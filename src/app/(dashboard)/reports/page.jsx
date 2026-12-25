@@ -5,6 +5,7 @@ import { Download } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function ReportsPage() {
   const [report, setReport] = useState(null);
@@ -52,7 +53,7 @@ export default function ReportsPage() {
   }
 
   if (loading) {
-    return <p className="text-muted-foreground text-sm">Loading hiring analytics...</p>;
+    return <PageLoader label="Loading hiring analytics…" />;
   }
 
   if (errorMessage && !report) {

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const RANGE_OPTIONS = [
   { value: "7", label: "Last 7 days" },
@@ -167,7 +168,7 @@ export default function DashboardPage() {
   }
 
   if (loading) {
-    return <p className="text-sm text-[#526079]">Loading hiring overview…</p>;
+    return <PageLoader label="Loading hiring overview…" />;
   }
 
   if (errorMessage || !stats) {

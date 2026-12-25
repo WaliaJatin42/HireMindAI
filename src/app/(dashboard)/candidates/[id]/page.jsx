@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 const STAGES = [
   "APPLIED",
@@ -148,7 +149,7 @@ export default function CandidateDetailPage() {
     router.refresh();
   }
 
-  if (loading) return <p className="text-muted-foreground text-sm">Loading candidate...</p>;
+  if (loading) return <PageLoader label="Loading candidate…" />;
   if (!candidate) {
     return (
       <div className="space-y-4">

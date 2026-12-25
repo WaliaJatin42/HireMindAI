@@ -4,6 +4,7 @@ import { AlertTriangle, Briefcase } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function AcceptInvitePage() {
   const { token } = useParams();
@@ -61,8 +62,8 @@ export default function AcceptInvitePage() {
 
   if (loading) {
     return (
-      <div className="rounded-[20px] border border-white bg-white/95 p-[32px] text-center text-[13px] text-[#526079] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
-        Loading invitation details…
+      <div className="rounded-[20px] border border-white bg-white/95 p-[32px] shadow-[0_14px_40px_rgba(71,86,142,0.10)]">
+        <PageLoader compact label="Loading invitation details…" />
       </div>
     );
   }

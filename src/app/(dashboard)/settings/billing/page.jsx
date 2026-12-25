@@ -5,6 +5,7 @@ import { Check, CreditCard } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 function formatMoney(cents) {
   if (!cents) return "$0";
@@ -81,7 +82,7 @@ export default function BillingPage() {
   }
 
   if (loading) {
-    return <p className="text-muted-foreground text-sm">Loading subscription details...</p>;
+    return <PageLoader label="Loading subscription details…" />;
   }
 
   if (!data) {

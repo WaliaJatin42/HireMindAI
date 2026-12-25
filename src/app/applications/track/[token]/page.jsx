@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageLoader } from "@/components/ui/rise-loader";
 
 export default function ApplicationTrackingPage() {
   const { token } = useParams();
@@ -44,7 +45,7 @@ export default function ApplicationTrackingPage() {
         </CardHeader>
         <CardContent className="space-y-6">
           {loading ? (
-            <p className="text-muted-foreground text-sm">Loading application status...</p>
+            <PageLoader compact label="Loading application status…" />
           ) : errorMessage ? (
             <p className="text-destructive text-sm">{errorMessage}</p>
           ) : statusData ? (
