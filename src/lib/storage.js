@@ -80,6 +80,24 @@ export async function readLocalStoredObject(key) {
   return fs.readFile(filePath);
 }
 
+/**
+ * Reads a stored file's raw Buffer from either S3/R2 or local `.storage-private/`.
+ */
+export async function readStoredObjectBuffer({ key, provider = "local" }) {
+  if (!key) return null;
+  if (provider === "s3" && isS3Configured()) {
+    const response = await getStorageClient().send(
+      new GetObjectCommand({
+        Bucket: requireEnv("STORAGE_BUCKET"),
+        Key: key,
+      }),
+    );
+    const bytes = await response.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
+  return readLocalStoredObject(key);
+}
+
 export async function createSignedUploadUrl(key, contentType, expiresInSeconds = 300) {
   const command = new PutObjectCommand({
     Bucket: requireEnv("STORAGE_BUCKET"),

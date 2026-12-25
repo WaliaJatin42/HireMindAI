@@ -3,7 +3,7 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "ioredis"],
+  serverExternalPackages: ["pino", "pino-pretty", "bullmq", "ioredis", "unpdf", "mammoth"],
 };
 
 export default withSentryConfig(nextConfig, {

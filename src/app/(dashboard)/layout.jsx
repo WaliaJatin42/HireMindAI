@@ -219,13 +219,12 @@ function DashboardShell({ children }) {
 
   function formatNotifTime(iso) {
     const date = new Date(iso);
-    const diffMs = Date.now() - date.getTime();
-    const mins = Math.floor(diffMs / 60000);
-    if (mins < 1) return "Just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
-    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+    return date.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
   }
 
   function onDismissNotification(id) {

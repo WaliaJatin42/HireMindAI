@@ -9,6 +9,7 @@ import {
 import { requirePermission } from "@/lib/auth-context";
 import { db } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/permissions";
+import { extractTextFromResumeRecord } from "@/lib/resume-text";
 import {
   resumeExtractionOutputSchema,
   resumeExtractRequestSchema,
@@ -37,11 +38,18 @@ export async function POST(request) {
       throw new AppError("NOT_FOUND", "Resume not found.", 404);
     }
 
-    const rawText = body.rawTextOverride ?? resume.extractedText ?? "";
+    let rawText = body.rawTextOverride ?? resume.extractedText ?? "";
+    if (rawText.trim().length < 20) {
+      try {
+        rawText = await extractTextFromResumeRecord(resume);
+      } catch {
+        rawText = "";
+      }
+    }
     if (rawText.trim().length < 20) {
       throw new AppError(
         "NO_EXTRACTABLE_TEXT",
-        "No readable text available yet for this resume. Upload a TXT resume or provide OCR/extracted text.",
+        "No readable text could be extracted from this resume file (scanned PDFs require OCR or pasted text).",
         422,
       );
     }

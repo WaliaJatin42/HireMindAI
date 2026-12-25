@@ -9,6 +9,7 @@ import {
 import { requirePermission } from "@/lib/auth-context";
 import { db } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/permissions";
+import { extractTextFromResumeRecord } from "@/lib/resume-text";
 import {
   matchAnalysisOutputSchema,
   matchAnalysisRequestSchema,
@@ -48,16 +49,44 @@ export async function POST(request) {
       orderBy: { createdAt: "desc" },
     });
 
-    const sourceText =
+    let sourceText =
       latestExtraction?.rawText ??
       candidate.profile?.extractedText ??
       candidate.resumes?.find((r) => r.extractedText)?.extractedText ??
       "";
 
+    // Automatically extract text directly from the uploaded PDF/DOCX/TXT resume if not extracted yet.
+    if (sourceText.trim().length < 20) {
+      const targetResume =
+        (body.resumeId
+          ? candidate.resumes?.find((r) => r.id === body.resumeId)
+          : candidate.resumes?.[0]) ?? null;
+      if (targetResume) {
+        try {
+          const parsedText = await extractTextFromResumeRecord(targetResume);
+          if (parsedText.trim().length >= 20) {
+            sourceText = parsedText;
+            await Promise.all([
+              db.resume.update({
+                where: { id: targetResume.id },
+                data: { extractedText: parsedText },
+              }),
+              db.candidateProfile.updateMany({
+                where: { organizationId: actor.organizationId, candidateId: candidate.id },
+                data: { extractedText: parsedText },
+              }),
+            ]);
+          }
+        } catch {
+          // Leave sourceText empty so the clean 422 message is returned below.
+        }
+      }
+    }
+
     if (sourceText.trim().length < 20) {
       throw new AppError(
         "NO_EXTRACTED_RESUME",
-        "Extract resume text first before running match analysis.",
+        "Could not read text from this resume file. Upload a text-based PDF/DOCX/TXT or paste resume text in Resume Extraction first.",
         422,
       );
     }
